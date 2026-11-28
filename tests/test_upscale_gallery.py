@@ -1,6 +1,7 @@
 """ギャラリーの動画・画像を直接 AI で拡大する(POST /api/gallery/{id}/upscale と handlers/upscale.py の upscale.output、studio/upscale.py の画像の拡大)。
 道具は偽物(子プロセスは Python、実行は差し替え)。台帳は実物。"""
 import asyncio
+import contextlib
 import importlib.util
 import io
 import os
@@ -220,7 +221,7 @@ class RunJobTest(Base):
         self.addCleanup(p.stop)
 
     def job(self, rec, method="realesrgan", scale=2, tab=None, **kw) -> Job:
-        params = hu.plan(self.ledger, rec, method, scale, None, st=fake_status(realesrgan=True, rtxvsr=True))
+        params = hu.plan(self.ledger, rec, method, scale, None, st=fake_status(realesrgan=True, rtxvsr=True, seedvr2=True))
         return Job(id=f"j{len(self.calls)}{method}{scale}", tab=tab or rec["kind"], kind="upscale.output",
                    params=hu.normalize("upscale.output", {**params, **kw}, self.ledger))
 
@@ -296,6 +297,48 @@ class RunJobTest(Base):
         with mock.patch.object(upscale, "run_realesrgan_image", self.fake_image()), mock.patch.object(upscale, "realesrgan_exe", return_value=Path("/t/exe")):
             self.go(job2)
         self.assertEqual((self.calls[1]["tool"], self.calls[1]["dst"].name, self.calls[1]["rest"]), (Path("/t/exe"), "h3i_1_x2_2.png", ()))
+
+    def fake_seedvr2(self, size=None):
+        """upscale.run_seedvr2 / run_seedvr2_image の代わり: 引数を残し、dst を書く(画像は size の PNG)。"""
+        def run(job, python, repo, models, src, dst, scale, *rest, free_mib=None, audio=None):
+            self.calls.append({"python": python, "repo": repo, "models": models, "src": Path(src), "dst": Path(dst), "scale": scale, "rest": rest,
+                               "free_mib": free_mib, "audio": audio, "message": job.message})
+            Path(dst).write_bytes(png_bytes(size) if size else b"upscaled")
+            return Path(dst)
+        return run
+
+    def sv_paths(self):
+        return [mock.patch.object(upscale, "seedvr2_python", return_value=Path("/t/sv/py")), mock.patch.object(upscale, "seedvr2_repo", return_value=Path("/t/sv/repo")),
+                mock.patch.object(upscale, "seedvr2_models", return_value=Path("/t/sv/models")), mock.patch.object(upscale.gpu, "smi_mib", return_value=9000)]
+
+    def test_seedvr2_video_passes_the_size_and_free_vram_and_registers_the_real_size(self):
+        job = self.job(self.upload, "seedvr2", 3, tab="video")                                   # 511×509 の webm → 見込み 1532×1526
+        self.probe.update(width=1530, height=1526, fps=30.0)                                    # SeedVR2 が丸めた実際の寸法
+        with mock.patch.object(upscale, "run_seedvr2", self.fake_seedvr2()), contextlib.ExitStack() as stack:
+            for p in self.sv_paths():
+                stack.enter_context(p)
+            self.go(job)
+        (call,) = self.calls
+        self.assertEqual((call["python"], call["repo"], call["models"], call["src"], call["dst"], call["scale"]),
+                         (Path("/t/sv/py"), Path("/t/sv/repo"), Path("/t/sv/models"), self.root / "uploads/0f0f.webm", self.root / "video/0f0f_x3.mp4", 3))
+        self.assertEqual(call["rest"], (30.0, self.root / "upscale" / job.id, "ffmpeg", hu._procs, 1532, 1526))
+        self.assertEqual((call["free_mib"], call["audio"]), (9000, "aac"))
+        rec = self.ledger.get_output(job.outputs[0])
+        self.assertEqual((rec["width"], rec["height"], rec["params"]["upscale"]["method"]), (1530, 1526, "seedvr2"))
+
+    def test_seedvr2_image_converts_odd_modes_and_registers_the_file_size(self):
+        gray = self.add("image", "uploads/g.png", "g.png", tab="upload")
+        Image.new("L", (64, 48), 100).save(self.root / "uploads/g.png")
+        job = self.job(gray, "seedvr2", 2)
+        with mock.patch.object(upscale, "run_seedvr2_image", self.fake_seedvr2(size=(126, 96))), contextlib.ExitStack() as stack:
+            for p in self.sv_paths():
+                stack.enter_context(p)
+            self.go(job)
+        (call,) = self.calls
+        self.assertEqual((call["src"], call["dst"], call["scale"]), (self.root / "upscale" / job.id / "input.png", self.root / "image/g_x2.png", 2))
+        self.assertEqual((call["rest"], call["free_mib"]), ((self.root / "upscale" / job.id, hu._procs, 128, 96), 9000))
+        rec = self.ledger.get_output(job.outputs[0])
+        self.assertEqual((rec["width"], rec["height"]), (126, 96))                              # 画像は台帳がファイルから読む
 
     def test_waits_for_the_gpu_engines_and_can_be_cancelled_while_waiting(self):
         self.busy["h3"] = 1

@@ -6,6 +6,7 @@ target ごとに 1 つ(同時に 1 つだけ)。管理役を止めるときは�
   mvtools            : MV の音声処理の道具(Demucs と librosa の venv)
   upscale-realesrgan : Real-ESRGAN ncnn-vulkan(編集タブの拡大)
   upscale-rtxvsr     : RTX Video Super Resolution の venv(nvidia-vfx。--accept-nvidia-license を足す)
+  upscale-seedvr2    : SeedVR2 の本体・venv・モデル(約 7GB。モデルは道具の一部なので --no-models でも取得する)
 """
 import logging
 import os
@@ -24,7 +25,8 @@ log = logging.getLogger("studio.mvinstall")
 SETUP_PY = REPO_ROOT / "scripts" / "setup.py"
 MVTOOLS = "mvtools"
 # target → 文言に入れる名前(「〜を入れている最中です」の〜)
-LABELS = {MVTOOLS: "MV の音声処理の道具", "upscale-realesrgan": "拡大の道具(Real-ESRGAN)", "upscale-rtxvsr": "拡大の道具(RTX Video Super Resolution)"}
+LABELS = {MVTOOLS: "MV の音声処理の道具", "upscale-realesrgan": "拡大の道具(Real-ESRGAN)", "upscale-rtxvsr": "拡大の道具(RTX Video Super Resolution)",
+          "upscale-seedvr2": "拡大の道具(SeedVR2)"}
 BUSY_TEMPLATE = "{}を入れている最中です。終わるまでお待ちください"
 FAILED_TEMPLATE = "{}を入れられませんでした(終了コード {})。logs/{}-install.log を見てください"
 START_FAILED_TEMPLATE = "{}の導入を始められません: {}"

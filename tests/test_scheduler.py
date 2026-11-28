@@ -155,6 +155,98 @@ class SchedulerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("切り替えられません", op.error)
 
 
+class GpuHoldTest(unittest.IsolatedAsyncioTestCase):
+    """AI 拡大の道具が GPU を押さえる口(hold_gpu / release_gpu)と、仕事中でないエンジンを GPU から降ろす口(vacate_gpu)。"""
+
+    REASON = "AI 拡大(SeedVR2)が GPU を使っています"
+
+    def make(self, fake, mode="exclusive", **kw):
+        s = SchedulerTest.make(self, fake)
+        s.mode = mode
+        for k, v in kw.items():
+            setattr(s, k, v)
+        return s
+
+    async def test_hold_makes_plan_wait_with_the_reason_and_release_clears_it(self):
+        fake = Fake()
+        s = self.make(fake)
+        await s.ensure("h3")
+        notified = []
+        s.watch(lambda: notified.append(1))
+        self.assertEqual(s.plan("h3").action, "ready")
+        s.hold_gpu("job1", self.REASON)
+        self.assertTrue(s.gpu_held())
+        for name in ("h3", "h3image", "ace"):                       # 載っているエンジンでも、新しい仕事は始めない
+            plan = s.plan(name)
+            self.assertEqual((plan.action, plan.reason, plan.blockers, plan.needs), ("wait", self.REASON, [], set()), name)
+        self.assertEqual(s.plan("aivis").action, "ready")            # GPU を使わないエンジンは関係ない
+        self.assertEqual(s.plan("h3", admitting=True).action, "ready")   # 押さえる前に割り当てた仕事が載る直前の判定は待たせない(互いに待ち続けないように)
+        self.assertEqual(s.hold_reason(), self.REASON)
+        s.release_gpu("job1")
+        self.assertFalse(s.gpu_held())
+        self.assertEqual((s.plan("h3").action, s.hold_reason()), ("ready", ""))
+        self.assertEqual(len(notified), 2)                            # 押さえた時と外した時に、JobRunner に見直させる
+        s.release_gpu("job1")                                         # 二度外しても何も起きない
+        self.assertEqual(len(notified), 2)
+
+    async def test_share_plan_also_waits_while_held(self):
+        s = self.make(Fake(), mode="share", total_mib=48 * 1024)
+        s.hold_gpu("j", self.REASON)
+        self.assertEqual((s.plan("h3").action, s.plan("h3").reason), ("wait", self.REASON))
+        self.assertNotEqual(s.plan("h3", admitting=True).action, "wait")
+
+    async def test_start_is_refused_while_held(self):
+        fake = Fake()
+        s = self.make(fake)
+        s.hold_gpu("j", self.REASON)
+        with self.assertRaises(S.SwitchError) as cm:
+            await s.start("h3")
+        self.assertEqual(cm.exception.message, f"h3 を起動できません({self.REASON})。終わってからもう一度押してください")
+        await s.start("aivis")                                        # CPU のエンジンは起こせる
+        self.assertEqual(fake.calls, [("start", "aivis")])
+
+    async def test_vacate_releases_idle_residents_and_skips_busy_ones(self):
+        fake = Fake()
+        s = self.make(fake, mode="share", total_mib=96 * 1024)
+        await s.ensure("h3")
+        await s.ensure("h3image")
+        self.assertEqual(set(s.residents), {"h3", "h3image"})
+        s.mark_busy("h3")                                             # 生成中のエンジンは降ろさない
+        fake.calls.clear()
+        self.assertEqual(await s.vacate_gpu(), ["h3image"])
+        self.assertEqual(fake.calls, [("post", "unload", "12")])
+        self.assertEqual((set(s.residents), s.comps["h3image"].state, s.comps["h3"].state), ({"h3"}, "unloaded", "ready"))
+        self.assertTrue(list(s.operations.values())[-1].done)
+        s.mark_idle("h3")
+        self.assertEqual(await s.vacate_gpu(), ["h3"])
+        self.assertEqual(s.residents, {})
+        self.assertEqual(await s.vacate_gpu(), [])                    # 何も載っていなければ何もしない
+
+    async def test_vacate_in_exclusive_mode_stops_what_cannot_unload_and_respects_stop_on_switch(self):
+        fake = Fake()
+        s = self.make(fake)
+        await s.ensure("ace")                                         # unload できない: 止める
+        fake.calls.clear()
+        self.assertEqual(await s.vacate_gpu(), ["ace"])
+        self.assertEqual((fake.calls, s.gpu_resident, s.comps["ace"].state), ([("stop", "ace")], None, "stopped"))
+        await s.ensure("h3")
+        s.stop_on_switch = True                                       # RAM の少ない PC: 降ろしたエンジンのプロセスも止める
+        fake.calls.clear()
+        op = s.new_operation("vacate", "gpu")
+        self.assertEqual(await s.vacate_gpu(op), ["h3"])
+        self.assertEqual(fake.calls, [("post", "unload", "11"), ("stop", "h3")])
+        self.assertFalse(op.done)                                     # 渡された操作は、呼んだ側が閉じる
+
+    async def test_vacate_skips_an_engine_that_refuses(self):
+        fake = Fake(unload_code=409)                                  # 生成中で unload を断られた
+        s = self.make(fake)
+        await s.ensure("h3")
+        op = s.new_operation("vacate", "gpu")
+        self.assertEqual(await s.vacate_gpu(op), [])
+        self.assertEqual(s.gpu_resident, "h3")
+        self.assertIn("h3 は GPU から降ろせませんでした: 生成中のエンジンがあるので切り替えられません", [x["msg"] for x in op.steps])
+
+
 if __name__ == "__main__":
     unittest.main()
 

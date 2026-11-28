@@ -91,7 +91,8 @@ async def lifespan(app: FastAPI):
     app.state.edit = EditManager(runner, ledger, OUTPUTS_DIR, settings)      # 編集タブ(ジョブは再起動で消えるので、復元するものは無い)
     app.state.mvinstall = installer = mvinstall.ToolsInstaller()     # MV の音声処理の道具を画面から入れる(同時に 1 つ)
     app.state.installers = {mvinstall.MVTOOLS: installer}            # 画面から入れる道具の導入役(target ごと。拡大の道具は _installer が足す)
-    llm.busy = lambda: runner.gpu_pending() or sched.gpu_switching()     # GPU の仕事が走っている(待っている)間、LLM は CUDA を隠して CPU だけで動く
+    # GPU の仕事が走っている(待っている)間と、AI 拡大の道具が GPU を押さえている間は、LLM は CUDA を隠して CPU だけで動く
+    llm.busy = lambda: runner.gpu_pending() or sched.gpu_switching() or sched.gpu_held()
     gpu.configure_devices(settings.gpu_devices)     # 管理する GPU(2 枚以上ある PC。監視とエンジンの CUDA_VISIBLE_DEVICES の両方)
     app.state.monitor = monitor = GpuMonitor(rss_provider=sched.rss_map, generating=runner.is_generating)
     sched.monitor = monitor
@@ -135,6 +136,9 @@ async def api_component_action(name: str, action: str):
     if action not in ("start", "stop", "ensure"):
         raise HTTPException(404, "start / stop / ensure のいずれかです")
     comp = _comp(name)
+    if comp.spec.uses_gpu and action in ("start", "ensure") and app.state.sched.gpu_held():
+        # AI 拡大の道具が GPU を押さえている(scheduler の gpu_holds): 載せると拡大か生成のどちらかが VRAM 不足になる
+        raise HTTPException(409, f"{comp.spec.label} を GPU に載せられません({app.state.sched.hold_reason()})。終わってからもう一度押してください")
     if comp.spec.uses_gpu and action == "ensure":
         plan = app.state.sched.plan(name)
         if plan.action == "wait":      # 仕事中のエンジンを降ろさないと載らない: 待たせずに断る(画面の操作が、生成の終わりまで固まらないように)

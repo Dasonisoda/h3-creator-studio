@@ -691,14 +691,15 @@ MV タブと同じ。一時停止 / 再開 / 中止、シーンごとの **や�
 |---|---|---|
 | **Real-ESRGAN(アニメ向け)** | 線がくっきりする。アニメ・イラスト調にいちばん向く。実写調の動画は、質感がのっぺりすることがある | どの GPU でも動く。5 秒の動画で数十秒 |
 | **RTX Video Super Resolution** | 速く、元の絵に忠実。実写調の動画に向く | NVIDIA RTX 20 シリーズ以降と、ドライバ 570 以降。NVIDIA の独自ライセンスのソフトウェアなので、スタジオには同梱しない(利用条件に同意した人が、PyPI から入れる) |
+| **SeedVR2(高画質・時間がかかります)** | 拡散モデルで細部(肌・髪・毛並み・布の質感)を描き足す。いちばんきれい。実写調にもアニメ調にも向く。細かい模様がわずかに揺らぐことがある | NVIDIA の GPU(RTX 20 / GTX 16 シリーズ以降、VRAM 6GB 以上)。時間がかかる(下の目安)。約 7GB を取得し、ディスクを約 11GB 使う |
 
-- **おすすめ(自動)**: 入っていて使える方式を自動で選ぶ(両方使えれば RTX Video Super Resolution)。注意書きに、どれを使うかが出る。
-- **入れる**: 方式はどちらも最初は入っていない。欄の下に、入っていない方式と **入れる** ボタンが出る。押すと、setup と同じ導入を裏で始める(進み具合がその場に出る。RTX Video Super Resolution は、NVIDIA の利用条件に同意するかを先に聞く)。コマンドなら `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license`(Linux は `./setup.sh --only ...`)。道具は `components/upscale/` に入る(`[upscale] tools_dir`)。
+- **おすすめ(自動)**: 入っていて使える方式を自動で選ぶ(両方使えれば RTX Video Super Resolution)。注意書きに、どれを使うかが出る。SeedVR2 は時間がかかるので、自動では選ばない(**方式** で選ぶ)。
+- **入れる**: 方式はどちらも最初は入っていない。欄の下に、入っていない方式と **入れる** ボタンが出る。押すと、setup と同じ導入を裏で始める(進み具合がその場に出る。RTX Video Super Resolution は、NVIDIA の利用条件に同意するかを先に聞く)。コマンドなら `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license` / `.\setup.bat --only upscale-seedvr2`(Linux は `./setup.sh --only ...`)。道具は `components/upscale/` に入る(`[upscale] tools_dir`)。
 - **長辺は 3840px まで**(`[upscale] max_edge`)。超える倍率を選ぶと「拡大後の長辺が 3840px を超えます」と出て、書き出せない(大きさを下げる)。
 - 拡大した動画と、**元の大きさの動画の両方** がギャラリーに載る(拡大した方には「×2 Real-ESRGAN(アニメ向け)」のような印が付く)。
-- GPU で生成(画像・動画・MV・ショート動画)が走っている間は、拡大はその空きを待つ(編集のほかの操作とプレビューは待たない)。
+- GPU で生成(画像・動画・MV・ショート動画)が走っている間は、拡大はその空きを待つ(編集のほかの操作とプレビューは待たない)。拡大が走っている間は、逆に GPU を使う生成が待ちになる(拡大は 1 つずつ)。SeedVR2 は GPU のメモリを大きく使うので、始める前に GPU に載っているエンジンと同梱 LLM を降ろす(次に使うときに載せ直す)。
 - **おすすめの流れ**: 小さな寸法(低 VRAM・速い)で何通りも作って見比べ、よいテイクだけを編集でつなぎ、**その 1 本だけを拡大して書き出す**。はじめから大きく作るより、ずっと速い。
-- もっと高品質な方式(SeedVR2)は、次の版で足す予定。
+- **SeedVR2 の時間の目安**: 5 秒の動画を 2 倍(512² → 1024²、124 コマ)にして、RTX PRO 5000(48GB)で約 1 分。小さな GPU では、空いている GPU メモリに合わせて、まとめて処理するコマを減らし、モデルを PC のメモリへ逃がしながら動かすので、その数倍〜十数倍かかる(6GB 級では 5 秒の動画で数十分の見込み)。仕上げたい 1 本だけに使い、時間のあるとき(寝ている間など)に回すのがおすすめ。
 
 #### ギャラリーから拡大する
 
@@ -965,7 +966,7 @@ subtitle_font = "Meiryo"
 | `[mv]` の `tools_python` | MV・ショート動画の音声処理の Python(空なら `components/mvtools/.venv`) |
 | `[mv]` の `device` | ボーカル分離の装置。空なら CPU(`cuda` で GPU) |
 | `[mv]` の `subtitle_font` | テロップの字体。空なら Noto Sans CJK JP |
-| `[upscale]` の `tools_dir` | 編集タブの拡大(AI アップスケール)の道具(Real-ESRGAN・RTX Video Super Resolution)を入れる場所。既定 `components/upscale` |
+| `[upscale]` の `tools_dir` | 拡大(AI アップスケール)の道具(Real-ESRGAN・RTX Video Super Resolution・SeedVR2)を入れる場所。既定 `components/upscale` |
 | `[upscale]` の `max_edge` | 拡大後の長辺の上限(px)。既定 3840 |
 | `[upscale]` の `rtxvsr_quality` | RTX Video Super Resolution の品質の段階。既定 `ULTRA` |
 

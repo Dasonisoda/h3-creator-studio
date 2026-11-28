@@ -1,19 +1,26 @@
 """AI 拡大(2 倍・3 倍・4 倍。v1.3.0)。方式の一覧・使えるかの判定・倍率の検証・拡大の実行をここにまとめる。
 使う口は 2 つ: 編集タブの書き出し(handlers/edit.py)と、ギャラリーの動画・画像を 1 つ直接拡大するジョブ(handlers/upscale.py の upscale.output)。
 
-方式は 2 つ。どちらも任意の道具で、編集タブの「入れる」(scripts/setup.py --only upscale-<方式>)で <tools_dir>(既定 components/upscale)に入れる。
+方式は 3 つ。どれも任意の道具で、編集タブの「入れる」(scripts/setup.py --only upscale-<方式>)で <tools_dir>(既定 components/upscale)に入れる。
   realesrgan : Real-ESRGAN ncnn-vulkan(Vulkan の動く GPU なら何でも。アニメ向けの realesr-animevideov3 だけ使う)。
                書き出した MP4 → ffmpeg でコマを PNG に → 実行ファイルがフォルダごと拡大 → ffmpeg で元の音声を付けて MP4
   rtxvsr     : NVIDIA RTX Video Super Resolution(PyPI の nvidia-vfx。NVIDIA の利用条件に同意が要るので同梱しない。画面で同意して入れる)。
                Tensor コアのある RTX(compute capability 7.5 以上)と 570 系以降のドライバだけ。scripts/upscale_rtxvsr.py を道具の venv の Python で動かし、
                音声は ffmpeg で元の MP4 から写す
+  seedvr2    : SeedVR2(ByteDance Seed の拡散モデルによる動画の高画質化。numz/ComfyUI-SeedVR2_VideoUpscaler の CLI、Apache-2.0)。
+               <tools_dir>/seedvr2 に repo(固定のコミット)・.venv(torch cu128)・models(3B の FP8 と VAE、約 3.7GB)。NVIDIA の GPU(7.5 以上)と
+               VRAM 6GB 以上。scripts/upscale_seedvr2.py を道具の venv の Python で(cwd は repo)動かす。速さと VRAM は走る直前の空き VRAM と
+               出力の画素数で段階を選ぶ(seedvr2_args)。きれいだが遅い(512² → 1024² の 124 コマで 48GB なら約 1 分、24GB なら約 2 分半)ので、
+               auto では選ばない。CLI の動画には音声が無いので、ffmpeg で元の動画から付ける
 "auto" は、使える方式のうち rtxvsr → realesrgan の順で先のもの。
 
 実行(run_*)は止まる処理なので、ハンドラが asyncio.to_thread で呼ぶ。走っている子プロセスは procs[ジョブの ID] に入れ、ハンドラの中止の口
 (handlers/edit.py の cancel_ffmpeg・handlers/upscale.py の cancel)がそこから止める。失敗しても作りかけ(.part・.part.png)とコマのフォルダは残さない。
 動画は H.264(yuv420p)なので幅・高さを偶数に切り下げる(アップロードには奇数の寸法もある)。画像は拡大した寸法のまま。
+拡大はどの口からでも 1 つずつ(gpu_session)。走る間は GPU を押さえ(scheduler の hold_gpu)、GPU のエンジンに新しい生成を載せない。
 """
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -23,10 +30,11 @@ import sys
 import threading
 import time
 from collections import OrderedDict, deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import config, gpu, mv_audio
+from . import config, gpu, media, mv_audio
 from .jobs import JobCancelled, JobFailed
 
 log = logging.getLogger("studio.upscale")
@@ -41,8 +49,10 @@ METHODS = OrderedDict([
                     "tool": "realesrgan", "target": "upscale-realesrgan", "install_args": ()}),
     ("rtxvsr", {"ja": "RTX Video Super Resolution", "en": "RTX Video Super Resolution", "scales": (2, 3, 4), "license_url": NVIDIA_LICENSE_URL,
                 "tool": "rtxvsr", "target": "upscale-rtxvsr", "install_args": ("--accept-nvidia-license",)}),
+    ("seedvr2", {"ja": "SeedVR2(高画質・時間がかかります)", "en": "SeedVR2 (high quality, slow)", "scales": (2, 3, 4), "license_url": None,
+                 "tool": "seedvr2", "target": "upscale-seedvr2", "install_args": ()}),
 ])
-AUTO_ORDER = ("rtxvsr", "realesrgan")            # auto で先に選ぶ順(RTX VSR のほうが速く、きれい)
+AUTO_ORDER = ("rtxvsr", "realesrgan")            # auto で先に選ぶ順(RTX VSR のほうが速く、きれい)。SeedVR2 は遅すぎるので、黙って選ばない
 REALESRGAN_RELEASE = {
     "linux": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip",
     "win32": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip",
@@ -51,12 +61,52 @@ REALESRGAN_MODEL = "realesr-animevideov3"
 RTXVSR_SCRIPT = config.REPO_ROOT / "scripts" / "upscale_rtxvsr.py"
 RTXVSR_MIN_COMPUTE_CAP = 7.5                     # Turing(RTX 20)以降。Tensor コアの無い GTX では nvidia-vfx が動かない
 RTXVSR_MIN_DRIVER = {"win32": (570, 65), "linux": (570, 190)}
-SMI_FIELDS = ["name", "driver_version", "compute_cap"]
+SMI_FIELDS = ["name", "driver_version", "compute_cap", "memory.total"]     # 1 回の nvidia-smi で RTX VSR と SeedVR2 の両方の条件を見る
+SEEDVR2_REPO_URL = "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"
+SEEDVR2_COMMIT = "f7362118d67db1045f4374428a0f5c814c7d0b7a"     # 2026-11-26。CLI の引数・ログの行・出力の名前はこの版で確かめた(上流は CLI をよく変える)
+SEEDVR2_DIT = "seedvr2_ema_3b_fp8_e4m3fn.safetensors"         # 3B の FP8(約 3.2GB)。FP8 のまま持ち、計算の時に戻すので Ampere・Turing でも動く
+SEEDVR2_VAE = "ema_vae_fp16.safetensors"                       # 約 480MB
+SEEDVR2_MODEL_MIN_BYTES = 100 * 1024 * 1024                   # これより小さいモデルのファイルは、取得の途中で止まったもの
+SEEDVR2_SCRIPT = config.REPO_ROOT / "scripts" / "upscale_seedvr2.py"
+SEEDVR2_MIN_COMPUTE_CAP = 7.5                    # Turing(RTX 20・GTX 16)以降で確かめた範囲。bf16 の無い GPU は fp16 に落として動く
+SEEDVR2_MIN_VRAM_MIB = int(5.5 * 1024)           # 6GB のカード(6144 MiB。少し小さく見えるものもある)は通し、4GB は断る(5GB に絞って動くことを確かめた)
+SEEDVR2_STALL_S = 1800                           # 小さな GPU では、デコードの 1 バッチ(進みの行の間)に何分もかかる
+SEEDVR2_OVERLAP = 4                              # 動画のバッチの境目で重ねるコマ数(境目のちらつきが大きく減った。2026-11-29 の実測)
+# 空き VRAM(GiB、走る直前に測る)の下限 → 動画の batch_size(4n+1)、VAE の分割上限(GiB。configs_3b/main.yaml の vae.memory_limit、既定 0.5)、
+# 載せ方の引数。512² → 1024² の 124 コマの実測(2026-11-29): 48GB は batch 61 で 75 秒(VAE 2.0 で 61 秒、山 24GB → 33GB)、
+# 8GB に絞って batch 21・ブロックの入れ替え・512 の分割で 130 秒(山 8.6GB)、5GB に絞って batch 13・384 の分割で 219 秒(山 5.2GB)。
+# VAE の分割上限 2.0 は 24GB では OOM か遅くなったので、40GB 以上の空きのときだけ。
+# 段の下限は出力 1024²(SEEDVR2_REF_PIXELS)での値。大きな出力は、空き VRAM を画素数の比で割り引いてから段を選ぶ
+# (24GB の GPU で 1532×1526 を batch 29 にすると VAE のエンコードで OOM、割り引いて選ぶ batch 21・768 の分割なら山 13.8GB で通った)
+_OFFLOAD = ("--dit_offload_device", "cpu", "--vae_offload_device", "cpu")
+_SWAP = ("--blocks_to_swap", "32", "--swap_io_components")
+
+
+def _tiled(size: int) -> tuple:
+    return ("--vae_encode_tiled", "--vae_decode_tiled", "--vae_encode_tile_size", str(size), "--vae_decode_tile_size", str(size))
+
+
+SEEDVR2_TIERS = (
+    (40, 61, 2.0, ()),
+    (20, 29, 0.5, ()),
+    (10, 21, 0.5, _OFFLOAD + _tiled(768)),
+    (7, 21, 0.5, _SWAP + _OFFLOAD + _tiled(512)),
+    (0, 13, 0.5, _SWAP + _OFFLOAD + _tiled(384)),
+)
+SEEDVR2_REF_PIXELS = 1024 * 1024                 # 段の下限を測った出力の画素数
+SEEDVR2_UNKNOWN_FREE_MIB = 8 * 1024              # 空き VRAM が測れなければ 8GB とみなす(1024² なら 7〜10GB の段。8GB の実測が通った組み合わせ)
+# これ未満の段は、PyTorch の確保を伸び縮みする区画にする(断片化で OOM にしない)。24GB の GPU で batch 29 は、20GB に絞ると既定の確保では
+# デコードで OOM、伸び縮みする区画なら通った(2026-11-29)。40GB 以上の段は CLI の既定(cudaMallocAsync)のまま(速さはそれで測った)
+SEEDVR2_EXPANDABLE_BELOW_GIB = 40
+SEEDVR2_INPUTS = (".mp4", ".m4v", ".mov")        # OpenCV でコマ数をそのまま読める入れ物。ほか(webm など)は先に MP4 にしてから渡す
 POLL_S = 0.5                                     # 子プロセスの進みを見る間隔
 STALL_S = 600                                    # 進みがこれだけ止まったら、止まったと見て中止する(Vulkan のドライバが固まる、など)
 LOG_TAIL_LINES = 40
 GPU_WAIT_POLL_S = 1.0                            # GPU のエンジンの生成が終わるのを待つ間隔(wait_gpu_idle)
 MSG_WAIT_GPU = "GPU の生成が終わるのを待っています"
+MSG_WAIT_UPSCALE = "ほかの拡大が終わるのを待っています"
+MSG_VACATE = "GPU を空けています(ほかのエンジンを GPU から降ろします)"
+MSG_SEEDVR2_OOM = "拡大に失敗しました(SeedVR2): GPU のメモリが足りませんでした。大きさを下げるか、GPU を使うほかのアプリを閉じてください"
 WORK_DIRNAME = "upscale"                         # ギャラリーの拡大の作業フォルダ outputs/upscale/<ジョブの ID>(再起動のたびに丸ごと消す)
 IMAGE_INPUTS = (".png", ".jpg", ".jpeg", ".webp")   # Real-ESRGAN の実行ファイルがそのまま読める画像。ほかは PNG にしてから渡す
 AUDIO_COPY, AUDIO_AAC = "copy", "aac"            # 元の音声をそのまま写すか、AAC にし直すか(MP4 に入らない音声: webm の Vorbis など)
@@ -115,6 +165,44 @@ def rtxvsr_python(settings=None, plat: str = None) -> Path:
     return mv_audio.venv_python(rtxvsr_venv(settings), plat)
 
 
+def seedvr2_dir(settings=None) -> Path:
+    return tools_dir(settings) / "seedvr2"
+
+
+def seedvr2_repo(settings=None) -> Path:
+    """SeedVR2 の本体(git の取得物。固定のコミット SEEDVR2_COMMIT)。CLI はここを cwd にして動かす。"""
+    return seedvr2_dir(settings) / "repo"
+
+
+def seedvr2_venv(settings=None) -> Path:
+    return seedvr2_dir(settings) / ".venv"
+
+
+def seedvr2_python(settings=None, plat: str = None) -> Path:
+    return mv_audio.venv_python(seedvr2_venv(settings), plat)
+
+
+def seedvr2_models(settings=None) -> Path:
+    """モデルの置き場所(CLI の --model_dir。.safetensors が直下にあるフォルダ)。"""
+    return seedvr2_dir(settings) / "models"
+
+
+def seedvr2_model_ok(path) -> bool:
+    """モデルのファイルがあり、取得の途中で止まったものでない(SEEDVR2_MODEL_MIN_BYTES 以上)。"""
+    try:
+        return Path(path).stat().st_size >= SEEDVR2_MODEL_MIN_BYTES
+    except OSError:
+        return False
+
+
+def seedvr2_missing(settings=None, plat: str = None) -> list:
+    """SeedVR2 の足りないもの(venv の Python・本体・モデル 2 つ)。空なら入っている。"""
+    models = seedvr2_models(settings)
+    parts = [(seedvr2_python(settings, plat), "python"), (seedvr2_repo(settings) / "inference_cli.py", "repo"),
+             (models / SEEDVR2_DIT, "dit"), (models / SEEDVR2_VAE, "vae")]
+    return [name for path, name in parts if not (seedvr2_model_ok(path) if name in ("dit", "vae") else path.is_file())]
+
+
 # ---- 使えるか ----
 
 def _version_tuple(text: str) -> tuple:
@@ -140,6 +228,27 @@ def rtxvsr_gpu_ok(fields: Optional[list], plat: str = None) -> tuple:
     return True, None
 
 
+def seedvr2_gpu_ok(fields: Optional[list]) -> tuple:
+    """nvidia-smi の [name, driver_version, compute_cap, memory.total] から、SeedVR2 が動く GPU か → (使えるか, 使えない理由(日本語)か None)。
+    NVIDIA の Turing 以降(compute capability 7.5 以上)と VRAM 6GB 以上(5GB に絞って動くことを確かめた。それより小さいと 1 バッチも載らない)。"""
+    if not fields or len(fields) < 4:
+        return False, "NVIDIA の GPU の情報を読めません(nvidia-smi が無いか古い)。SeedVR2 は NVIDIA の GPU だけで使えます"
+    name, cap, total = str(fields[0]).strip(), str(fields[2]).strip(), str(fields[3]).strip()
+    try:
+        cap_value = float(cap)
+    except ValueError:
+        return False, f"GPU の世代(compute capability)を読めません: {cap}"
+    if cap_value < SEEDVR2_MIN_COMPUTE_CAP:
+        return False, f"{name} は SeedVR2 に対応していません(RTX 20 / GTX 16 以降の NVIDIA の GPU が要ります)"
+    try:
+        total_mib = int(float(total))
+    except ValueError:
+        return False, f"GPU のメモリの量を読めません: {total}"
+    if total_mib < SEEDVR2_MIN_VRAM_MIB:
+        return False, f"{name} の VRAM({total_mib / 1024:.1f}GB)では SeedVR2 を動かせません(6GB 以上が要ります)"
+    return True, None
+
+
 def _gpu_fields() -> Optional[list]:
     return gpu.smi_fields(SMI_FIELDS)
 
@@ -149,7 +258,7 @@ def status(settings=None, smi: Callable[[], Optional[list]] = None, plat: str = 
     installable は画面の「入れる」を出すか(まだ入っていなくて、入れれば使える GPU)。"""
     s, plat = _settings(settings), plat or sys.platform
     smi = smi or _gpu_fields
-    out, gpu_checked = [], None
+    out, fields = [], ()
     for mid, m in METHODS.items():
         label, hint, installable = m["ja"], None, False
         if m["tool"] == "realesrgan":
@@ -161,10 +270,22 @@ def status(settings=None, smi: Callable[[], Optional[list]] = None, plat: str = 
                 else:
                     hint = f"{label}が入っていません。拡大の欄の「入れる」で入れてください"
                 installable = True
+        elif m["tool"] == "seedvr2":
+            if fields == ():
+                fields = smi()                   # nvidia-smi は 1 回だけ(RTX VSR と共通)
+            ok, reason = seedvr2_gpu_ok(fields)
+            missing = seedvr2_missing(s, plat)
+            installed = not missing
+            if not ok:
+                hint = reason
+            elif not installed:
+                hint = (f"{label}の導入が途中で止まっています。拡大の欄の「入れる」でもう一度入れてください(続きから入れます)"
+                        if seedvr2_dir(s).is_dir() else f"{label}が入っていません。拡大の欄の「入れる」で入れてください(約 7GB のダウンロードです)")
+                installable = True
         else:
-            if gpu_checked is None:
-                gpu_checked = rtxvsr_gpu_ok(smi(), plat)
-            ok, reason = gpu_checked
+            if fields == ():
+                fields = smi()
+            ok, reason = rtxvsr_gpu_ok(fields, plat)
             installed = rtxvsr_python(s, plat).is_file()
             if not ok:
                 hint = reason
@@ -200,6 +321,8 @@ def resolve(settings, method, scale, width: int, height: int, max_edge_px: int =
     by_id = {x["id"]: x for x in st["methods"]}
     if method == AUTO:
         method = st.get("auto_method")
+        if not method and by_id.get("seedvr2", {}).get("usable"):
+            raise ValueError("「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください")
         if not method:
             raise ValueError("拡大の方式が入っていません。拡大の欄の「入れる」で Real-ESRGAN か RTX Video Super Resolution を入れてください")
     elif not by_id[method]["usable"]:
@@ -254,6 +377,67 @@ async def wait_gpu_idle(job, ctx) -> None:
         raise JobCancelled()
 
 
+def short_label(method: str) -> str:
+    """方式の短い名前(括弧の前): 「SeedVR2(高画質・時間がかかります)」→「SeedVR2」。進みの文や GPU を押さえる理由に使う。"""
+    return re.split(r"[(（]", METHODS[method]["ja"])[0].strip()
+
+
+@dataclass
+class GpuSession:
+    """gpu_session の中で、拡大の実行に渡すもの。free_mib は SeedVR2 のときだけ、GPU を空けた直後に測った空き VRAM(MiB。測れなければ None)。"""
+    method: str
+    free_mib: Optional[int] = None
+
+
+_session_lock = asyncio.Lock()        # 拡大は、どの口(編集の書き出し・ギャラリー)からでも 1 つずつ
+
+
+@contextlib.asynccontextmanager
+async def gpu_session(job, ctx, method: str):
+    """拡大の実行を囲む: ほかの拡大が終わるのを待ち(1 つずつ)、GPU を押さえ(scheduler の hold_gpu。GPU のエンジンに新しい生成を載せない)、
+    走っている GPU の生成が終わるのを待つ(wait_gpu_idle)。SeedVR2 は VRAM を 5〜33GB 使うので、さらに管理役の LLM と、仕事中でないエンジンを
+    GPU から降ろし(vacate_gpu)、空き VRAM を測る(段階の選択に使う)。どの待ちの間も中止でき(JobCancelled)、抜けるときは、成功・失敗・中止の
+    どれでも押さえを外す(外すと scheduler が JobRunner に割り当てを見直させる)。ctx.sched に押さえの口が無ければ(テストの偽物)、押さえずに進む。"""
+    waiting = False
+    while _session_lock.locked():         # 取れるようになるまで見張る(取る瞬間は await を挟まないので、2 つが同時に取ることはない)
+        if job.cancel_requested:
+            raise JobCancelled()
+        if not waiting:
+            job.message, waiting = MSG_WAIT_UPSCALE, True
+        await asyncio.sleep(GPU_WAIT_POLL_S)
+    if job.cancel_requested:
+        raise JobCancelled()
+    await _session_lock.acquire()          # 空いているので待たずに取れる
+    sched = getattr(ctx, "sched", None)
+    hold, release = getattr(sched, "hold_gpu", None), getattr(sched, "release_gpu", None)
+    held = False
+    try:
+        if callable(hold) and callable(release):
+            hold(job.id, f"AI 拡大({short_label(method)})が GPU を使っています")
+            held = True
+        await wait_gpu_idle(job, ctx)
+        session = GpuSession(method)
+        if method == "seedvr2":
+            job.message = MSG_VACATE
+            llm = getattr(ctx, "llm", None)
+            if llm is not None:
+                await llm.release_before_gpu()          # 同梱 LLM が GPU に持っている VRAM(数 GB)を返す
+            vacate = getattr(sched, "vacate_gpu", None)
+            if callable(vacate):
+                released = await vacate()
+                if released:
+                    log.info("SeedVR2 の前に GPU から降ろしました: %s", ", ".join(released))
+            if job.cancel_requested:
+                raise JobCancelled()
+            session.free_mib = await asyncio.to_thread(gpu.smi_mib, "free")
+            log.info("SeedVR2: 空き VRAM %s MiB", session.free_mib)
+        yield session
+    finally:
+        if held:
+            release(job.id)
+        _session_lock.release()
+
+
 # ---- 引数(テストで確かめられる純粋な関数) ----
 
 def _fps_text(fps) -> str:
@@ -281,6 +465,37 @@ def realesrgan_image_argv(exe, src, dst_part, scale: int) -> list:
 
 def rtxvsr_image_argv(python, src, dst_part, scale: int, quality: str = RTXVSR_QUALITY_DEFAULT) -> list:
     return [str(python), str(RTXVSR_SCRIPT), "--image", str(src), str(dst_part), "--scale", str(int(scale)), "--quality", str(quality)]
+
+
+def seedvr2_tier(free_mib, pixels: int = None) -> int:
+    """空き VRAM(MiB)と出力の画素数 → SEEDVR2_TIERS の段の番号。出力が 1024² より大きければ、空き VRAM を画素数の比で割り引いて選ぶ
+    (VAE とバッチの使う VRAM は画素数にほぼ比例する)。測れなければ SEEDVR2_UNKNOWN_FREE_MIB とみなす。"""
+    free = float(SEEDVR2_UNKNOWN_FREE_MIB if free_mib is None else free_mib)
+    if pixels and pixels > SEEDVR2_REF_PIXELS:
+        free *= SEEDVR2_REF_PIXELS / pixels
+    gib = free / 1024
+    return next((i for i, tier in enumerate(SEEDVR2_TIERS) if gib >= tier[0]), len(SEEDVR2_TIERS) - 1)
+
+
+def seedvr2_args(free_mib, kind: str, width_out: int, height_out: int) -> tuple:
+    """SeedVR2 の CLI(inference_cli.py)の引数のうち、空き VRAM と出力の寸法で決まるもの → (引数の並び, VAE の分割上限 GiB, 足す環境変数)。
+    --resolution は出力の短辺、--max_resolution は長辺(CLI は短辺を合わせ、長辺をそこで抑え、偶数に切り下げる)。画像は 1 コマのバッチで、重ねは無し。"""
+    tier = SEEDVR2_TIERS[seedvr2_tier(free_mib, int(width_out) * int(height_out))]
+    floor_gib, batch, vae_mem, extra = tier
+    w, h = int(width_out), int(height_out)
+    args = ["--dit_model", SEEDVR2_DIT, "--resolution", str(min(w, h)), "--max_resolution", str(max(w, h)),
+            "--batch_size", str(batch if kind == "video" else 1)]
+    if kind == "video":
+        args += ["--temporal_overlap", str(SEEDVR2_OVERLAP)]
+    args += ["--color_correction", "lab", "--video_backend", "ffmpeg", *extra]      # opencv の書き出しは開けないことがあった
+    env = {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"} if floor_gib < SEEDVR2_EXPANDABLE_BELOW_GIB else {}
+    return args, vae_mem, env
+
+
+def seedvr2_argv(python, models, src, out_dir, kind: str, args: list, vae_mem: float) -> list:
+    """scripts/upscale_seedvr2.py(VAE の分割上限を差し替えてから CLI を動かす)の引数。出力は out_dir/<入力の名前>.mp4(画像は .png)。"""
+    return [str(python), str(SEEDVR2_SCRIPT), "--vae-mem", f"{float(vae_mem):g}", "--", str(src), "--output", str(out_dir),
+            "--output_format", "mp4" if kind == "video" else "png", "--model_dir", str(models), *args]
 
 
 def image_part(dst) -> Path:
@@ -323,6 +538,41 @@ def parse_progress(line: str) -> Optional[tuple]:
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+# SeedVR2 の CLI の段(ログの「Phase N: …」と「Encoding batch i/n」など)→ 全体の進みの範囲。デコードがいちばん長い(8GB の実測で全体の 6 割)
+SEEDVR2_PHASES = {1: (0.0, 0.20), 2: (0.20, 0.40), 3: (0.40, 0.92), 4: (0.92, 0.95)}
+SEEDVR2_DONE = 0.95
+_SEEDVR2_BATCH = {"Encoding": 1, "Upscaling": 2, "Decoding": 3, "Post-processing": 4}
+_SEEDVR2_PHASE_RE = re.compile(r"\bPhase ([1-4]):")
+_SEEDVR2_BATCH_RE = re.compile(r"\b(Encoding|Upscaling|Decoding|Post-processing) batch (\d+)\s*/\s*(\d+)")
+_SEEDVR2_ERROR_RE = re.compile(r"\[ERROR\]\s*(.+)$")
+
+
+def parse_seedvr2(line: str) -> Optional[float]:
+    """SeedVR2 の CLI の 1 行 → 全体の進み(0〜0.95)。「Phase 2: DiT upscaling」は段の始まり、「Decoding batch 3/8」はその段で 2/8 済み
+    (行はバッチを始める時に出る)、「completed successfully」は 0.95(残りは音声を付ける段)。関係ない行は None。"""
+    line = line or ""
+    m = _SEEDVR2_BATCH_RE.search(line)
+    if m:
+        lo, hi = SEEDVR2_PHASES[_SEEDVR2_BATCH[m.group(1)]]
+        i, n = int(m.group(2)), int(m.group(3))
+        return round(lo + (hi - lo) * min(1.0, max(0, i - 1) / n), 4) if n > 0 else lo
+    m = _SEEDVR2_PHASE_RE.search(line)
+    if m:
+        return SEEDVR2_PHASES[int(m.group(1))][0]
+    if "completed successfully" in line:
+        return SEEDVR2_DONE
+    return None
+
+
+def seedvr2_reason(out_lines, err_tail: str, code) -> str:
+    """失敗の理由の 1 行: CLI の「[ERROR] …」の最後の行、無ければ stderr の最後の行、無ければ終了コード(stdout の最後は宣伝の行なので使わない)。"""
+    errors = [m.group(1).strip() for m in (_SEEDVR2_ERROR_RE.search(x) for x in out_lines) if m]
+    if errors:
+        return errors[-1]
+    lines = [x for x in (err_tail or "").splitlines() if x.strip()]
+    return lines[-1] if lines else f"終了コード {code}"
+
+
 def ffmpeg_frame(line: str) -> Optional[int]:
     """ffmpeg の -progress の frame=N の行 → N。"""
     key, _, value = (line or "").strip().partition("=")
@@ -354,13 +604,15 @@ def _count_pngs(d: Path) -> int:
 
 # ---- 子プロセスの実行 ----
 
-def _run(job, argv: list, procs: dict, on_line: Callable[[str], None] = None, tick: Callable[[], None] = None, env: dict = None) -> tuple:
+def _run(job, argv: list, procs: dict, on_line: Callable[[str], None] = None, tick: Callable[[], None] = None, env: dict = None,
+         cwd=None, stall_s: float = None) -> tuple:
     """子プロセス(ffmpeg・Real-ESRGAN・道具の Python)を走らせ、終わるまで待つ。procs[job.id] に登録し、中止はそこから proc.kill() で止める。
     stdout の 1 行ごとに on_line(行)、POLL_S ごとに tick()。戻りは (終了コード, stderr の末尾)。中止されていたら JobCancelled。
-    起動できなければ JobFailed。進み(job.progress)が STALL_S の間変わらなければ止めて JobFailed。"""
+    起動できなければ JobFailed。進み(job.progress)が stall_s(既定 STALL_S)の間変わらなければ止めて JobFailed。cwd は子の作業フォルダ。"""
+    stall_s = STALL_S if stall_s is None else stall_s
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                errors="replace", env=env, creationflags=mv_audio._no_window())
+                                errors="replace", env=env, cwd=None if cwd is None else str(cwd), creationflags=mv_audio._no_window())
     except OSError as e:
         raise JobFailed(f"拡大に失敗しました: {Path(argv[0]).name} を起動できません({e})") from e
     procs[job.id] = proc
@@ -394,7 +646,7 @@ def _run(job, argv: list, procs: dict, on_line: Callable[[str], None] = None, ti
                 proc.kill()
             if job.progress != last_progress:
                 last_progress, last_at = job.progress, time.monotonic()
-            elif time.monotonic() - last_at > STALL_S:
+            elif time.monotonic() - last_at > stall_s:
                 stalled.append(True)
                 proc.kill()
     finally:
@@ -409,7 +661,7 @@ def _run(job, argv: list, procs: dict, on_line: Callable[[str], None] = None, ti
     if job.cancel_requested:
         raise JobCancelled()
     if stalled:
-        raise JobFailed(f"拡大が {STALL_S // 60} 分以上進まないので止めました({Path(argv[0]).name})", "\n".join(tail))
+        raise JobFailed(f"拡大が {int(stall_s // 60)} 分以上進まないので止めました({Path(argv[0]).name})", "\n".join(tail))
     return proc.returncode, "\n".join(tail)
 
 
@@ -516,19 +768,116 @@ def run_rtxvsr(job, python, src, dst, scale: int, fps, work_dir, ffmpeg, procs: 
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+# ---- SeedVR2 ----
+
+def seedvr2_input_args(ffmpeg, src, dst, fps) -> list:
+    """OpenCV がコマ数を当てにできない入れ物(webm など)を、映像だけの MP4(H.264、ほぼ劣化なし)にする。-r でコマ率を一定にする
+    (可変のコマ率のままだと CLI の読むコマ数と長さがずれる)。奇数の寸法は右と下の 1px を削って偶数にする(yuv420p は偶数だけ。
+    拡大した動画も偶数に切り下げるので、見込みの寸法のとおりになる)。音声は拡大の後で元の動画から付ける。"""
+    return [str(ffmpeg), "-v", "error", "-y", "-progress", "pipe:1", "-nostats", "-i", str(src), "-map", "0:v:0", "-r", _fps_text(fps),
+            "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-an",
+            "-f", "mp4", str(dst)]
+
+
+def _seedvr2_env(env_extra: dict, ffmpeg=None) -> dict:
+    """道具の環境(_env: 進みの行をすぐ流す・管理する GPU に寄せる)+ 段階の環境変数。CLI の書き出し(--video_backend ffmpeg)は PATH の
+    ffmpeg を呼ぶので、管理役が見つけた ffmpeg のフォルダを先に置く。"""
+    env = {**_env(), **env_extra}
+    folder = os.path.dirname(str(ffmpeg or ""))
+    if folder:
+        env["PATH"] = folder + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _seedvr2_output(out_dir: Path, src: Path, suffix: str) -> Optional[Path]:
+    """CLI が書いた出力: out_dir/<入力の名前><suffix>(無ければ out_dir にある同じ拡張子のもの)。空のファイルは数えない。"""
+    expected = out_dir / f"{Path(src).stem}{suffix}"
+    found = [expected] + sorted(p for p in out_dir.glob(f"*{suffix}") if p != expected)
+    return next((p for p in found if p.is_file() and p.stat().st_size > 0), None)
+
+
+def _seedvr2_run(job, python, repo, models, src: Path, out_dir: Path, kind: str, scale: int, free_mib, width_out: int, height_out: int,
+                 procs: dict, ffmpeg=None) -> Path:
+    """SeedVR2 の CLI を走らせ、書いた出力のファイル(out_dir の中)を返す。進みは CLI のログの行から(parse_seedvr2)。
+    失敗は JobFailed: VRAM 不足なら分かる言葉で(OOM の行は、自分で片づけてやり直して成功した時にも出るので、失敗した時だけ見る)。"""
+    label = short_label("seedvr2")
+    args, vae_mem, env_extra = seedvr2_args(free_mib, kind, width_out, height_out)
+    argv = seedvr2_argv(python, models, src, out_dir, kind, args, vae_mem)
+    out_lines = deque(maxlen=LOG_TAIL_LINES)
+
+    def on_line(line: str) -> None:
+        if line.strip():
+            out_lines.append(line)
+        frac = parse_seedvr2(line)
+        if frac is not None and frac > job.progress:         # 戻さない(OOM のやり直しで、同じバッチの行がもう一度出る)
+            job.progress, job.message = frac, _msg_upscaling(label, scale, frac)
+    job.progress, job.message = 0.0, _msg_upscaling(label, scale, 0.0)
+    log.info("SeedVR2: 空き VRAM %s MiB → VAE の分割上限 %s GiB、%s", free_mib, vae_mem, " ".join(args))
+    code, err = _run(job, argv, procs, on_line=on_line, env=_seedvr2_env(env_extra, ffmpeg), cwd=repo, stall_s=SEEDVR2_STALL_S)
+    tail = "\n".join([*out_lines, *([err] if err else [])])
+    produced = _seedvr2_output(out_dir, src, ".mp4" if kind == "video" else ".png")
+    if code != 0 or produced is None:
+        if "out of memory" in tail.lower():
+            raise JobFailed(MSG_SEEDVR2_OOM, tail)
+        if code == 0:            # 終わったのに出力が無い(CLI は読めるコマが無いと、警告だけ出して 0 で終わる)
+            reason = "拡大した動画ができませんでした" if kind == "video" else "拡大した画像ができませんでした"
+        else:
+            reason = seedvr2_reason(out_lines, err, code)
+        raise JobFailed(f"拡大に失敗しました({label}): {reason}", tail)
+    return produced
+
+
+def run_seedvr2(job, python, repo, models, src, dst, scale: int, fps, work_dir, ffmpeg, procs: dict, width_out: int, height_out: int,
+                free_mib: Optional[int] = None, audio: str = AUDIO_COPY) -> Path:
+    """SeedVR2(scripts/upscale_seedvr2.py を道具の venv の Python で、cwd は repo)で src を拡大して dst に書く。出力の寸法は width_out×height_out
+    (CLI が偶数に丸めるので、実際の寸法は output_size で読む)。段階は free_mib(gpu_session が測った空き VRAM)で選ぶ。CLI の動画には音声が無いので、
+    ffmpeg で src から付ける(audio は mux_args)。作業は work_dir(終わったら、失敗しても消す)。"""
+    src, dst, work_dir, scale = Path(src), Path(dst), Path(work_dir), int(scale)
+    label = short_label("seedvr2")
+    out_dir = work_dir / "out"
+    tmp = _prepare(work_dir, dst)
+    try:
+        out_dir.mkdir()
+        job.progress, job.message = 0.0, f"拡大の準備をしています({label} ×{scale})"
+        inp = src
+        if src.suffix.lower() not in SEEDVR2_INPUTS:
+            inp = work_dir / "input.mp4"
+            code, tail = _run(job, seedvr2_input_args(ffmpeg, src, inp, fps), procs)
+            _check(code, tail, inp, "入力の変換、ffmpeg")
+        produced = _seedvr2_run(job, python, repo, models, inp, out_dir, "video", scale, free_mib, width_out, height_out, procs, ffmpeg)
+        job.progress, job.message = SEEDVR2_DONE, "拡大した動画に音声を付けています"
+        code, tail = _run(job, mux_args(ffmpeg, produced, src, tmp, audio), procs)
+        _check(code, tail, tmp, "音声の結合、ffmpeg")
+        os.replace(tmp, dst)
+        return dst
+    finally:
+        tmp.unlink(missing_ok=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def output_size(path, width: int, height: int) -> tuple:
+    """拡大した動画の実際の幅・高さ(ffprobe)。読めなければ渡した値(拡大後の見込み)。SeedVR2 は寸法を丸めることがある
+    (511×509 の ×3 は見込み 1532×1526 に対して 1530×1526)ので、ギャラリーには実際の値を載せる。止まる処理。"""
+    info = media.probe(Path(path))
+    w, h = info.get("width"), info.get("height")
+    return (int(w), int(h)) if w and h else (int(width), int(height))
+
+
 # ---- 画像 1 枚の拡大(ギャラリーの画像) ----
 
 def _msg_upscaling_image(label: str, scale: int) -> str:
     return f"拡大しています({label} ×{scale})"          # 1 枚なので進みの割合は出せない(道具が 1 回で終える)
 
 
-def prepare_image_input(src, work_dir) -> Path:
+def prepare_image_input(src, work_dir, rgb_only: bool = False) -> Path:
     """道具に渡す画像: そのまま読める形式(IMAGE_INPUTS)で、EXIF の向きが無いならそのまま。ほか(GIF・BMP など)と、向きの付いた JPEG
-    (スマートフォンの写真。道具は向きを見ないので、横倒しのまま拡大される)は、向きを直した PNG を work_dir に作ってそれを返す。止まる処理。"""
+    (スマートフォンの写真。道具は向きを見ないので、横倒しのまま拡大される)は、向きを直した PNG を work_dir に作ってそれを返す。止まる処理。
+    rgb_only なら、8 ビットの RGB / RGBA でない画像(グレー・16 ビット・パレット・CMYK)も PNG にし直す(SeedVR2 の CLI は 3 か 4 チャンネルの 8 ビットしか読めない)。"""
     from PIL import Image, ImageOps   # 画像を扱うときだけ読み込む
     src, work_dir = Path(src), Path(work_dir)
     with Image.open(src) as im:
-        if src.suffix.lower() in IMAGE_INPUTS and im.getexif().get(0x0112, 1) in (None, 1):     # 0x0112 = Orientation
+        mode_ok = not rgb_only or im.mode in ("RGB", "RGBA")
+        if src.suffix.lower() in IMAGE_INPUTS and mode_ok and im.getexif().get(0x0112, 1) in (None, 1):     # 0x0112 = Orientation
             return src
         im = ImageOps.exif_transpose(im)
         if im.mode not in ("RGB", "RGBA"):
@@ -563,3 +912,20 @@ def run_rtxvsr_image(job, python, src, dst, scale: int, procs: dict, quality: st
     """RTX Video Super Resolution(scripts/upscale_rtxvsr.py --image)で画像 src を scale 倍にして dst(PNG。透過は捨てる)に書く。"""
     dst, scale = Path(dst), int(scale)
     return _run_image(job, rtxvsr_image_argv(python, src, image_part(dst), scale, quality), dst, scale, METHODS["rtxvsr"]["ja"], procs, env=_env())
+
+
+def run_seedvr2_image(job, python, repo, models, src, dst, scale: int, work_dir, procs: dict, width_out: int, height_out: int,
+                      free_mib: Optional[int] = None) -> Path:
+    """SeedVR2 で画像 src(prepare_image_input(rgb_only=True) を通したもの)を拡大して dst(PNG。透過はそのまま)に書く。CLI は work_dir/seedvr2_out に
+    書き、できたら dst に置き換える(作りかけを dst に残さない)。work_dir は呼び出し側のもの(入力の PNG があるかもしれない)なので、自分のフォルダだけ消す。"""
+    dst, scale = Path(dst), int(scale)
+    out_dir = Path(work_dir) / "seedvr2_out"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        produced = _seedvr2_run(job, python, repo, models, Path(src), out_dir, "image", scale, free_mib, width_out, height_out, procs)
+        os.replace(produced, dst)
+        return dst
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)

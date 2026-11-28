@@ -891,6 +891,12 @@ const I18N_EN = {
   "拡大後の長辺が {max}px を超えます": "The long edge after upscaling would exceed {max}px",
   "{w}×{h}(元のまま)": "{w}×{h} (original size)",
   "NVIDIA の利用条件に同意して入れる方式です": "This method is installed after agreeing to NVIDIA's terms of use",
+  "「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください":
+    "Auto never picks SeedVR2 because it is slow. Choose SeedVR2 as the method, or install Real-ESRGAN or RTX Video Super Resolution",
+  "細部を描き足す高画質の方式です。時間がかかり(GPU によっては数十分〜数時間)、拡大の間は GPU を使うほかの生成が待ちになります":
+    "A high-quality method that draws in fine detail. It is slow (tens of minutes to hours on some GPUs), and other GPU generation waits while it runs",
+  "SeedVR2 を入れます。モデル(約 3.7GB)と CUDA 版の torch などを合わせて約 7GB をダウンロードし、ディスクを約 11GB 使います。回線次第で数十分かかります。\n\n続けますか?":
+    "Install SeedVR2? It downloads about 7GB (the model, about 3.7GB, plus the CUDA build of torch and more) and uses about 11GB of disk. It can take tens of minutes depending on your connection.\n\nContinue?",
   "RTX Video Super Resolution は NVIDIA の独自ライセンスのソフトウェアです。入れると NVIDIA の利用条件に同意したことになります。\n{license_url}\n\n続けますか?": "RTX Video Super Resolution is proprietary NVIDIA software. Installing it means you agree to NVIDIA's terms of use.\n{license_url}\n\nContinue?",
   // 生成物ビューアの「拡大」(動画・画像を AI で拡大した新しい生成物にする。web/gallery.js。方式・倍率の欄は上と共通)
   "拡大": "Upscale",

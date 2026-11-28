@@ -4,6 +4,8 @@ exclusive: 今 GPU にいるエンジンを空けてから、次のエンジン�
 share: 総 VRAM に余裕があるとき、複数のエンジンを常駐させる。エンジンごとに VRAM の「利用枠」を割り当て、利用枠の合計が収まるかぎり
        他を降ろさずに載せる。足りなければ仕事中でないエンジンを、最後に使った時刻の古い順に降ろす。それでも足りなければ、
        仕事中のエンジンが空くまで待つ(エンジンの利用枠は、起動時に環境変数でエンジンへ渡す)。
+GPU の押さえ(gpu_holds): エンジンではない GPU の仕事(AI 拡大の道具。studio/upscale.py の gpu_session)が走る間、GPU のエンジンに新しい仕事を載せない。
+       押さえている間は plan() が待ちを返す(割り当て済みの仕事は、そのまま終わらせる)。vacate_gpu は、仕事中でないエンジンを GPU から降ろす。
 """
 import asyncio
 import logging
@@ -152,6 +154,9 @@ class Scheduler:
         self.baseline_mib: Optional[int] = None
         self.operations: dict = {}
         self._busy: dict = {}                    # 仕事を割り当てたエンジン -> 件数(JobRunner が付け外しする。仕事中のエンジンは降ろさない)
+        # GPU を押さえている、エンジンではない仕事(押さえた者の ID -> 理由の文)。空でない間、GPU のエンジンに新しい仕事を載せない。
+        # 拡大の道具は scheduler の外の子プロセスなので、押さえないと、拡大の最中に MiniMax-H3 の生成が始まってどちらかが OOM になる
+        self.gpu_holds: dict = {}
         self._listeners: list = []
         self._gpu_lock = asyncio.Lock()
         self._cpu_lock = asyncio.Lock()
@@ -257,6 +262,54 @@ class Scheduler:
         r = self.residents.get(name)
         if r is not None:
             r.last_used = time.time()
+
+    # ---- GPU の押さえ(エンジンではない GPU の仕事: AI 拡大の道具) ----
+
+    def hold_gpu(self, holder: str, reason: str) -> None:
+        """holder(ジョブの ID など)が GPU を押さえる。外すまで、GPU のエンジンに新しい仕事を載せない(plan() が reason の文で待たせる)。"""
+        self.gpu_holds[holder] = reason
+        self._notify()          # 順番待ちのジョブの理由を、すぐ「〜が GPU を使っています」に変える
+
+    def release_gpu(self, holder: str) -> None:
+        if self.gpu_holds.pop(holder, None) is not None:
+            self._notify()      # JobRunner が割り当てを見直す(待たせていた仕事を始める)
+
+    def gpu_held(self) -> bool:
+        """GPU を押さえている仕事があるか(管理役の LLM を CPU 専用で動かす目安にもなる)。"""
+        return bool(self.gpu_holds)
+
+    def hold_reason(self) -> str:
+        """最初に押さえた仕事の理由の文(例「AI 拡大(SeedVR2)が GPU を使っています」)。押さえていなければ空。"""
+        return next(iter(self.gpu_holds.values()), "")
+
+    async def vacate_gpu(self, op: Operation = None) -> list:
+        """仕事中でない GPU のエンジンを、全部 GPU から降ろす(exclusive / share のどちらでも。unload できれば降ろすだけ、できなければ止める。
+        RAM の少ない PC(stop_on_switch)ではプロセスも止める)。降ろせない外部のエンジンは飛ばす。降ろしたエンジンの名前を返す。
+        大きな VRAM を使う拡大(SeedVR2)の前に呼ぶ。載せ替えと同じロックで、判定と降ろす間に別の載せ替えが入らないようにする。"""
+        own = op is None
+        op = op or self.new_operation("vacate", "gpu")
+        released = []
+        try:
+            async with self._gpu_lock:
+                for n in list(self.residents):
+                    c = self.comps.get(n)
+                    if c is None or not c.spec.uses_gpu or self._busy.get(n):
+                        continue
+                    self._check_alive(c)
+                    if n not in self.residents:
+                        continue            # 落ちていた(もう VRAM を持っていない)
+                    try:
+                        await self._release(c, op)
+                    except SwitchError as e:          # 止められない外部のエンジン・生成中(409)など: 降ろさずに続ける
+                        op.add(f"{c.spec.label} は GPU から降ろせませんでした: {e.message}")
+                        continue
+                    released.append(n)
+                if self.stop_on_switch:
+                    await self._stop_unloaded(op, keep="")
+        finally:
+            if own:
+                op.done = True
+        return released
 
     # ---- 起動時: すでに動いているエンジンを取り込む ----
 
@@ -402,6 +455,8 @@ class Scheduler:
         name = c.spec.name
         async with self._lock_for(c):
             self._check_alive(c)
+            if c.spec.uses_gpu and self.gpu_holds:
+                raise SwitchError(f"{c.spec.label} を起動できません({self.hold_reason()})。終わってからもう一度押してください")
             if c.spec.uses_gpu and self.mode == "share":
                 plan = self.plan(name)
                 if plan.action == "refuse":
@@ -493,6 +548,10 @@ class Scheduler:
         c = self.comps[name]
         if not c.spec.uses_gpu:
             return Plan("ready")
+        if self.gpu_holds and not admitting:
+            # 拡大の道具が GPU を押さえている: 載っているエンジンでも、新しい仕事は始めない。載せる直前の判定(admitting)は除く:
+            # 押さえる前に割り当てた仕事は拡大の側が終わるのを待っている(gpu_busy)ので、ここで待たせると互いに待ち続ける
+            return Plan("wait", reason=self.hold_reason())
         for n in list(self.residents):           # 落ちたエンジンの利用枠を押さえたままにしない
             if n in self.comps:
                 self._check_alive(self.comps[n])

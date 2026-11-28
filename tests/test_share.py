@@ -883,5 +883,88 @@ class LlmFlagsTest(RunnerBase):
         self.assertEqual((runner.gpu_busy(), runner.gpu_pending()), (False, False))
 
 
+class UpscaleHoldRunTest(RunnerBase):
+    """AI 拡大(CPU のレーンの仕事)が gpu_session で GPU を押さえる: 走っている GPU の生成は終わらせ、新しい生成は拡大が終わるまで待たせる。
+    SeedVR2 はさらに、仕事中でないエンジンを GPU から降ろす。押さえを外すと(定期の見直しを待たずに)待たせていた生成が始まる。"""
+
+    def upscale_handler(self, method, gate="up"):
+        from studio import upscale
+        seen = {}
+
+        async def run(job, ctx):
+            async with upscale.gpu_session(job, ctx, method) as session:
+                seen.update(holds=dict(ctx.sched.gpu_holds), free=session.free_mib, residents=list(ctx.sched.residents),
+                            busy=dict(ctx.sched._busy))
+                self.started.append("up")
+                await self.gate(gate).wait()
+            seen["after"] = dict(ctx.sched.gpu_holds)
+
+        async def cancel(job, ctx):
+            pass
+        return {"up.go": Handler(None, lambda kind, params, ledger: dict(params), run, cancel, gpu=False)}, seen
+
+    async def test_seedvr2_waits_for_running_generation_holds_new_ones_and_vacates(self):
+        from studio import gpu, upscale
+        for mode in ("exclusive", "share"):
+            with self.subTest(mode=mode):
+                self.started = []
+                s = self.sched(48, mode=mode, a=20, b=20)
+                ups, seen = self.upscale_handler("seedvr2", gate=f"up{mode}")
+                runner = self.runner(s, {**self.handlers("a", "b"), **ups})
+                with mock.patch.object(gpu, "smi_mib", return_value=30000), mock.patch.object(upscale, "GPU_WAIT_POLL_S", 0.01):
+                    j1 = runner.submit("image", "a.go", {"gate": f"g1{mode}", "name": "j1"})
+                    await self.status(j1, "running")
+                    up = runner.submit("video", "up.go", {})
+                    await self.until(lambda: up.message == upscale.MSG_WAIT_GPU, "拡大が生成の終わりを待つ")
+                    self.assertEqual(s.gpu_holds, {up.id: "AI 拡大(SeedVR2)が GPU を使っています"})
+                    j2 = runner.submit("video", "b.go", {"gate": f"g2{mode}", "name": "j2"})
+                    await self.until(lambda: j2.wait_reason == "AI 拡大(SeedVR2)が GPU を使っています", "新しい生成は待つ")
+                    self.gate(f"g1{mode}").set()                                    # 走っていた生成が終わる
+                    await self.until(lambda: "up" in self.started, "拡大が始まる")
+                    self.assertEqual((seen["free"], seen["residents"], seen["busy"]), (30000, [], {}))     # a は降ろされた
+                    self.assertIn(("post", "unload", "11"), self.backend.calls)
+                    self.assertEqual(j2.status, "queued")
+                    self.gate(f"up{mode}").set()
+                    await self.status(up, "completed")
+                    self.assertEqual((seen["after"], s.gpu_holds), ({}, {}))
+                    await self.status(j2, "running")                                # 押さえを外した通知で始まる
+                    self.gate(f"g2{mode}").set()
+                    await self.status(j2, "completed")
+                self.assertEqual(self.started, ["j1", "up", "j2"])
+
+    async def test_other_methods_hold_but_do_not_vacate(self):
+        from studio import gpu, upscale
+        s = self.sched(48, mode="exclusive", a=20)
+        ups, seen = self.upscale_handler("realesrgan")
+        runner = self.runner(s, {**self.handlers("a"), **ups})
+        j1 = runner.submit("image", "a.go", {"name": "j1"})
+        await self.status(j1, "completed")
+        with mock.patch.object(gpu, "smi_mib") as smi:
+            up = runner.submit("video", "up.go", {})
+            await self.until(lambda: "up" in self.started, "拡大が始まる")
+        self.assertEqual((seen["holds"], seen["free"], seen["residents"]), ({up.id: "AI 拡大(Real-ESRGAN)が GPU を使っています"}, None, ["a"]))
+        smi.assert_not_called()
+        self.gate("up").set()
+        await self.status(up, "completed")
+        self.assertEqual(s.gpu_holds, {})
+
+    async def test_component_ensure_and_start_are_refused_while_held(self):
+        s = self.sched(48, mode="exclusive", a=20)
+        client, released = ComponentActionTest.client(self, s)
+        s.hold_gpu("up1", "AI 拡大(SeedVR2)が GPU を使っています")
+        ops = dict(s.operations)
+        for action in ("ensure", "start"):
+            r = await asyncio.to_thread(client.post, f"/api/components/a/{action}")
+            self.assertEqual((r.status_code, r.json()["detail"]),
+                             (409, "a を GPU に載せられません(AI 拡大(SeedVR2)が GPU を使っています)。終わってからもう一度押してください"), action)
+            r = await asyncio.to_thread(client.post, f"/api/components/a/{action}", headers={"Accept-Language": "en"})
+            self.assertEqual(r.json()["detail"], "Cannot load a onto the GPU (AI upscaling (SeedVR2) is using the GPU). Press again when it is done")
+        self.assertEqual((released, s.operations), ([], ops))              # LLM も止めず、操作も始めない
+        s.release_gpu("up1")
+        r = await asyncio.to_thread(client.post, "/api/components/a/ensure")
+        self.assertEqual(r.status_code, 200)
+        await asyncio.gather(*s._tasks)
+
+
 if __name__ == "__main__":
     unittest.main()

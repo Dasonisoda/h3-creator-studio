@@ -144,6 +144,8 @@ EN = {
     "画像のエンジン(MiniMax-H3-Image)のモデルの準備が終わっていません(テキストエンコーダがありません)。スタジオを止めてから setup.bat --only h3image(Linux は ./setup.sh --only h3image)を最後まで実行してください(テキストエンコーダの準備で約 67GB を取得します)":
         "The image engine (MiniMax-H3-Image) has not finished preparing its models (the text encoder is missing). Stop the studio, then run setup.bat --only h3image (Linux: ./setup.sh --only h3image) to the end (preparing the text encoder downloads about 67GB)",
     "別のエンジン": "another engine",
+    "{} は GPU から降ろせませんでした: {}": "{0} could not be unloaded from the GPU: {1}",
+    "{} を起動できません({})。終わってからもう一度押してください": "Cannot start {0} ({1}). Press again when it is done",
 
     # ---- 管理役の API(main.py) ----
     "未知のエンジンです: {}": "Unknown engine: {0}",
@@ -151,6 +153,7 @@ EN = {
     "その操作は見つかりません": "That operation was not found",
     "{} を GPU に載せられません({} が生成中のため)。生成が終わってからもう一度押してください":
         "Cannot load {0} onto the GPU ({1} is generating). Press again after generation finishes",
+    "{} を GPU に載せられません({})。終わってからもう一度押してください": "Cannot load {0} onto the GPU ({1}). Press again when it is done",
     "このジョブの種類は受け付けていません: {}(画像・動画・音楽のジョブだけを入れられます)":
         "This job kind is not accepted: {0} (only image, video and music jobs can be submitted)",
     "そのジョブは見つかりません": "That job was not found",
@@ -698,6 +701,28 @@ EN = {
     "生成物の大きさ(幅・高さ)が分かりません": "The output's size (width and height) is unknown",
     "拡大後の幅・高さを正の整数で指定してください": "The upscaled width and height must be positive integers",
     "拡大しています({} ×{})": "Upscaling ({0} ×{1})",
+    # SeedVR2 と、拡大の間 GPU を押さえる口(upscale.py の gpu_session・scheduler.py の hold_gpu / vacate_gpu)
+    "SeedVR2(高画質・時間がかかります)": "SeedVR2 (high quality, slow)",
+    "NVIDIA の GPU の情報を読めません(nvidia-smi が無いか古い)。SeedVR2 は NVIDIA の GPU だけで使えます":
+        "Cannot read the NVIDIA GPU information (nvidia-smi is missing or too old). SeedVR2 works only on NVIDIA GPUs",
+    "{} は SeedVR2 に対応していません(RTX 20 / GTX 16 以降の NVIDIA の GPU が要ります)":
+        "{0} does not support SeedVR2 (an NVIDIA RTX 20 / GTX 16 or newer GPU is required)",
+    "GPU のメモリの量を読めません: {}": "Cannot read the amount of GPU memory: {0}",
+    "{} の VRAM({}GB)では SeedVR2 を動かせません(6GB 以上が要ります)": "{0} has too little VRAM ({1}GB) for SeedVR2 (6GB or more is required)",
+    "{}が入っていません。拡大の欄の「入れる」で入れてください(約 7GB のダウンロードです)":
+        "{0} is not installed. Install it with the Install button in the upscale panel (about a 7GB download)",
+    "{}の導入が途中で止まっています。拡大の欄の「入れる」でもう一度入れてください(続きから入れます)":
+        "Installing {0} stopped partway. Install it again with the Install button in the upscale panel (it continues where it left off)",
+    "「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください":
+        "Auto never picks SeedVR2 because it is slow. Choose SeedVR2 as the method, or install Real-ESRGAN or RTX Video Super Resolution",
+    "ほかの拡大が終わるのを待っています": "Waiting for another upscale to finish",
+    "GPU を空けています(ほかのエンジンを GPU から降ろします)": "Freeing the GPU (unloading the other engines from it)",
+    "AI 拡大({})が GPU を使っています": "AI upscaling ({0}) is using the GPU",
+    "拡大に失敗しました(SeedVR2): GPU のメモリが足りませんでした。大きさを下げるか、GPU を使うほかのアプリを閉じてください":
+        "Upscaling failed (SeedVR2): the GPU ran out of memory. Choose a smaller size or close other apps that use the GPU",
+    "入力の変換、ffmpeg": "converting the input, ffmpeg",
+    "拡大した動画ができませんでした": "no upscaled video was produced",
+    "拡大した画像ができませんでした": "no upscaled image was produced",
 
     # ---- プリセット・サンプル(presets.py・samples.py) ----
     "同梱のプリセットは変更できません。複製してから編集してください": "Built-in presets cannot be changed. Duplicate it, then edit",

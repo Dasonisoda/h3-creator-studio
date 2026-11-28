@@ -85,6 +85,8 @@ async def enhance_prompt(runner, tab: str, text: str, mode: str = None, seconds:
     # 生成中でも強化はできる(LLM は CPU 専用で動く)。ただしエンジンが載っていないときは、載せるために仕事中のエンジンを降ろすことになるなら断る
     plan = ctx.sched.plan(name) if hasattr(ctx.sched, "plan") else None
     if plan is not None and plan.action == "wait":
+        if getattr(ctx.sched, "gpu_holds", None):         # AI 拡大の道具が GPU を押さえている(plan.reason はその理由の文)
+            raise EnhanceError(409, f"{ctx.sched.comps[name].spec.label} を GPU に載せられません({plan.reason})。終わってからもう一度押してください")
         busy = "、".join(ctx.sched.comps[n].spec.label for n in plan.blockers) or "別のエンジン"
         raise EnhanceError(409, f"{ctx.sched.comps[name].spec.label} を GPU に載せられません({busy} が生成中のため)。"
                                 "生成が終わってからもう一度押してください")
@@ -92,6 +94,9 @@ async def enhance_prompt(runner, tab: str, text: str, mode: str = None, seconds:
         # エンジンを GPU に載せる前に、管理役の LLM が GPU に持っている VRAM を返す(GPU のジョブと同じ。持たせたまま載せると、12GB ではエンジンの取り分が
         # 減っていた)。LLM の区間(session)に入る前に呼ぶ(入った後だと、自分の区間の終わりを待ってしまう)。エンジンの後で起こす LLM は、空きに合わせて載る
         await ctx.llm.release_before_gpu()
+        holds = getattr(ctx.sched, "gpu_holds", None)
+        if holds:                  # LLM を止めて待つ間に、AI 拡大が GPU を押さえた(ここで載せると、拡大と同時に VRAM を使う)
+            raise EnhanceError(409, f"{ctx.sched.comps[name].spec.label} を GPU に載せられません({next(iter(holds.values()))})。終わってからもう一度押してください")
     mark, idle = getattr(ctx.sched, "mark_busy", None), getattr(ctx.sched, "mark_idle", None)
     if mark is not None:
         mark(name)                 # 強化の最中は、別の生成がこのエンジンを GPU から降ろさないようにする

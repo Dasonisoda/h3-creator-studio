@@ -14,6 +14,7 @@
   python scripts/setup.py --shortcut      # Windows のデスクトップの起動アイコンだけ作る
   python scripts/setup.py --only upscale-realesrgan                        # 編集タブの AI 拡大: Real-ESRGAN(約 46MB)
   python scripts/setup.py --only upscale-rtxvsr --accept-nvidia-license    # 同: RTX Video Super Resolution(NVIDIA の利用条件に同意して。約 3GB)
+  python scripts/setup.py --only upscale-seedvr2                           # 同: SeedVR2(高画質・遅い。NVIDIA の GPU と VRAM 6GB 以上。約 7GB)
   (--mv は以前の名残。既定で入れるので、付けても何も変わらない)
 
 経過は logs/setup.log にも追記する(画面が消えても、どこで止まったか後から分かるように)。
@@ -78,12 +79,17 @@ MV_LABEL = "MV の音声処理の道具(Demucs + librosa、CPU 版 torch)"
 
 # 編集タブの書き出しの AI 拡大の道具(v1.3.0)。エンジンでも MV の道具でもなく、既定では入れない(--only upscale-<方式> と書いたときだけ。
 # 画面の「入れる」も同じコマンドを動かす)。置き場所・方式の一覧・GPU の条件は studio/upscale.py が唯一の出どころ
-UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr"}
+UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr", "upscale-seedvr2": "seedvr2"}
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 RTXVSR_TORCH = ["torch==2.11.0"]                     # Blackwell(sm_120)まで動く CUDA 12.8 版。この組み合わせで実機確認(2026-11-29)
 NVIDIA_INDEX = "https://pypi.nvidia.com"            # nvidia-vfx の本体(PyPI のものは、ここから取ってくる中継だけ)
 RTXVSR_PACKAGES = ["nvidia-vfx==0.2.0.0", "av", "numpy"]
 RTXVSR_IMPORTS = "import torch, av, numpy; from nvvfx import VideoSuperRes; assert torch.cuda.is_available(), 'CUDA が使えません'"
+# SeedVR2(<tools_dir>/seedvr2 に repo・.venv・models)。torch は RTX VSR と同じ CUDA 12.8 版(Blackwell まで動く)。残りは本体の requirements.txt
+SEEDVR2_TORCH = ["torch==2.11.0", "torchvision==0.26.0"]            # この組み合わせで実機確認(2026-11-29、RTX PRO 5000 / 4000)
+SEEDVR2_IMPORTS = ("import torch, cv2; assert torch.cuda.is_available(), 'CUDA が使えません'; "
+                   "from src.utils.downloads import download_weight")         # cwd は repo(本体の src を読む)
+SEEDVR2_NOTICE = "約 7GB のダウンロード(CUDA 版の torch と CUDA の部品 約 3GB、モデル 約 3.7GB)で、ディスクには約 11GB 使います"
 MV_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 # torch / torchaudio は CPU 版の cp312 の wheel が manylinux_2_28_x86_64 と win_amd64 の両方にある版(2.11.0)。
 # Demucs 4.0.1 は torchaudio の上限を付けていないので、この版で動く(Linux で htdemucs の分離まで確認済み)
@@ -1037,7 +1043,7 @@ def setup_mv(cfg: Settings, models: bool = True) -> bool:
     return True
 
 
-# ---- 編集タブの AI 拡大の道具(--only upscale-realesrgan / upscale-rtxvsr) ----
+# ---- 編集タブの AI 拡大の道具(--only upscale-realesrgan / upscale-rtxvsr / upscale-seedvr2) ----
 
 def _tiny_png() -> bytes:
     """Real-ESRGAN が GPU(Vulkan)で動くかを確かめる 16×16 の灰色の PNG(Pillow を使わずに作る)。"""
@@ -1177,11 +1183,115 @@ def setup_rtxvsr(cfg: Settings, accept_license: bool = False, plat: str = None, 
     return True
 
 
+def seedvr2_download_code(models: Path) -> str:
+    """モデル(DiT の 3B FP8 と VAE)を、本体の download_weight(HuggingFace から取り、ハッシュを確かめる)で models に取る Python の文。"""
+    from studio import upscale
+    return ("import sys; from src.utils.downloads import download_weight; "
+            f"sys.exit(0 if download_weight({upscale.SEEDVR2_DIT!r}, {upscale.SEEDVR2_VAE!r}, {str(models)!r}) else 1)")
+
+
+def git_head(repo: Path, run: Callable = subprocess.run) -> Optional[str]:
+    """repo のいまのコミット(git の取得物でない・git が無いなら None)。"""
+    if not (Path(repo) / ".git").exists():
+        return None
+    try:
+        r = run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    head = (r.stdout or "").strip() if r.returncode == 0 else ""
+    return head or None
+
+
+def seedvr2_steps(repo: Path, venv: Path, py: Path, models: Path, head: Optional[str], have_venv: bool = False) -> list:
+    """SeedVR2 を入れるコマンド。head は repo のいまのコミット(None なら取得から)。本体は固定のコミット(upscale.SEEDVR2_COMMIT)に合わせる
+    (上流は CLI の引数やログをよく変えるので、確かめた版だけを使う)。torch は CUDA 12.8 版を先に入れ、requirements.txt の torch はそれで満たす。"""
+    from studio import upscale
+    pin, steps = upscale.SEEDVR2_COMMIT, []
+    if head is None:
+        steps.append(Step("upscale-seedvr2: 本体の取得(git clone)", ["git", "clone", upscale.SEEDVR2_REPO_URL, str(repo)]))
+    elif head != pin:
+        steps.append(Step("upscale-seedvr2: 固定の版の取得(git fetch)", ["git", "-C", str(repo), "fetch", "--quiet", "origin"]))
+    if head != pin:
+        steps.append(Step(f"upscale-seedvr2: 固定の版({pin[:7]})に合わせる(git checkout)", ["git", "-C", str(repo), "checkout", "--quiet", pin]))
+    if not have_venv:
+        steps.append(Step("upscale-seedvr2: 仮想環境の作成(uv venv)", ["uv", "venv", "--python", "3.12", str(venv)]))
+    steps.append(Step("upscale-seedvr2: torch / torchvision(CUDA 12.8 版)の導入",
+                      ["uv", "pip", "install", "--python", str(py), "--index-url", RTXVSR_TORCH_INDEX] + SEEDVR2_TORCH))
+    steps.append(Step("upscale-seedvr2: 依存パッケージ(requirements.txt)の導入",
+                      ["uv", "pip", "install", "--python", str(py), "-r", str(Path(repo) / "requirements.txt")]))
+    steps.append(Step(f"upscale-seedvr2: モデルの取得({upscale.SEEDVR2_DIT} と {upscale.SEEDVR2_VAE}、約 3.7GB)",
+                      [str(py), "-c", seedvr2_download_code(models)], cwd=str(repo)))
+    return steps
+
+
+def seedvr2_ready(py: Path, repo: Path, models: Path, run: Callable = subprocess.run) -> bool:
+    """SeedVR2 が使えるか: venv の Python が torch(CUDA)・OpenCV・本体の src.utils.downloads を読み込め(cwd は repo)、モデル 2 つがそろっている。"""
+    from studio import upscale
+    if not (Path(py).is_file() and (Path(repo) / "inference_cli.py").is_file()):
+        return False
+    if not all(upscale.seedvr2_model_ok(Path(models) / f) for f in (upscale.SEEDVR2_DIT, upscale.SEEDVR2_VAE)):
+        return False
+    try:
+        r = run([str(py), "-c", SEEDVR2_IMPORTS], cwd=str(repo), capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def setup_seedvr2(cfg: Settings, plat: str = None, smi: Callable = None, run: Callable = subprocess.run) -> bool:
+    """SeedVR2 を <tools_dir>/seedvr2 に入れる: repo(git。固定のコミット)・.venv(uv、Python 3.12、torch cu128)・models(約 3.7GB)。
+    モデルは道具の一部なので、--no-models(画面の「入れる」が付ける)でも取る。使えない GPU(NVIDIA でない・7.5 未満・VRAM 6GB 未満)なら、
+    何も取得する前に断る。入っていて固定の版なら、使えるかだけ確かめる。止まっても、もう一度実行すれば続きから進む(済んだ手順はすぐ終わる)。"""
+    from studio import gpu, upscale
+    plat = plat or sys.platform
+    ok, reason = upscale.seedvr2_gpu_ok((smi or (lambda: gpu.smi_fields(upscale.SMI_FIELDS)))())
+    if not ok:
+        say(f"失敗しました: {reason}")
+        return False
+    d, repo, venv = upscale.seedvr2_dir(cfg), upscale.seedvr2_repo(cfg), upscale.seedvr2_venv(cfg)
+    py, models = upscale.seedvr2_python(cfg, plat), upscale.seedvr2_models(cfg)
+    head = git_head(repo, run)
+    if head == upscale.SEEDVR2_COMMIT and seedvr2_ready(py, repo, models, run):
+        say(f"  準備済みです: {d}")
+        return True
+    if repo.exists() and head is None:
+        say(f"失敗しました: {repo} は git の取得物ではありません(壊れた取得の残りかもしれません)。消してから、もう一度実行してください")
+        return False
+    if shutil.which("git") is None:
+        say("失敗しました: git が見つかりません。" + ("winget install --id Git.Git -e で入れてから、もう一度実行してください" if is_win(plat)
+                                                  else "sudo apt install git などで入れてから、もう一度実行してください"))
+        return False
+    if not ensure_uv_on_path():
+        say("uv が見つかりません。setup.sh / setup.bat から実行してください(uv を入れます)。")
+        return False
+    say(f"  ※ {SEEDVR2_NOTICE}。回線次第で数分〜数十分かかります")
+    d.mkdir(parents=True, exist_ok=True)
+    models.mkdir(parents=True, exist_ok=True)
+    for step in seedvr2_steps(repo, venv, py, models, head, have_venv=py.is_file()):
+        if not run_step(step, d):
+            if step.argv[:2] == ["git", "clone"]:
+                shutil.rmtree(repo, ignore_errors=True)         # 中途半端な取得を残さない(再実行で取り直せるように)
+            return False
+    if not seedvr2_ready(py, repo, models, run):
+        say("失敗しました: 入れ終わりましたが、torch(CUDA)・OpenCV・SeedVR2 の本体を読み込めないか、モデルがそろっていません。原因:")
+        try:
+            subprocess.call([str(py), "-c", SEEDVR2_IMPORTS], cwd=str(repo))
+        except OSError as e:
+            say(f"  実行できませんでした: {e}")
+        if not is_win(plat):
+            say("  (libGL.so.1 が無いと出ていれば、sudo apt install libgl1 で OpenCV が読み込めるようになります)")
+        return False
+    say(f"  入りました: {d}")
+    return True
+
+
 def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> bool:
     from studio import upscale
     say(f"\n>>> 編集タブの AI 拡大の道具: {upscale.METHODS[method]['ja']}(置き場所 {upscale.tools_dir(cfg)})")
     if method == "realesrgan":
         return setup_realesrgan(cfg)
+    if method == "seedvr2":
+        return setup_seedvr2(cfg)
     return setup_rtxvsr(cfg, accept_license)
 
 

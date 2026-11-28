@@ -4,7 +4,7 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v1.3.0(2026-11-29 JST)** — 編集タブの書き出しで **AI アップスケール**(2〜4 倍)。方式は Real-ESRGAN(アニメ向け)と RTX Video Super Resolution(NVIDIA RTX 20 以降。NVIDIA の利用条件に同意して入れる)で、どちらも任意導入(欄の **入れる** ボタンか `setup --only upscale-realesrgan` / `upscale-rtxvsr --accept-nvidia-license`)。元の大きさの動画もギャラリーに残る。ギャラリーの動画・画像からも拡大できる(生成物ビューアの **拡大**)。より高品質な SeedVR2 は次の版。v1.2.1(2026-11-28)で RAM の少ない PC(32GB 未満)のエンジンの切り替え時に前のエンジンを止めて RAM を返す(`[gpu] stop_on_switch`)、LLM のダウンロードの進み具合の表示、RTX 3060 Laptop 6GB・RAM 16GB で MV の完走を確認。v1.2.0(2026-11-28)でシーンのテイク比較と採用、Windows のセットアップのメッセージが消える不具合を修正。v1.0.0(2026-11-26)が最初の公開版。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)。
+**最新版: v1.4.0(2026-11-29 JST)** — AI アップスケールに 3 つ目の方式 **SeedVR2(高画質・時間がかかります)**。拡散モデルで肌・髪・毛並みなどの細部を描き足す(NVIDIA の GPU・VRAM 6GB 以上。任意導入で、拡大の欄の **入れる** か `setup --only upscale-seedvr2`、約 7GB)。空いている GPU メモリに合わせて設定を自動で選ぶ(48GB 級なら 5 秒の動画の 2 倍が約 1 分、小さな GPU ではその数倍〜十数倍)。拡大の間は GPU を使うほかの生成を待たせ、拡大どうしも 1 つずつにした(どの方式でも)。v1.3.0(2026-11-29)で編集タブの書き出しとギャラリーから AI アップスケール(Real-ESRGAN / RTX Video Super Resolution)。v1.2.1(2026-11-28)で RAM の少ない PC のエンジンの切り替え時に前のエンジンを止める、LLM のダウンロードの進み具合。v1.2.0(2026-11-28)でシーンのテイク比較と採用、Windows のセットアップのメッセージが消える不具合を修正。v1.0.0(2026-11-26)が最初の公開版。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)。
 
 画面の言語は、右上の「使い方」の隣で **日本語 / English** を切り替えられる(選んだ言語はブラウザに覚える。最初はブラウザの言語に合わせる。サーバからの進み具合・エラー・エンジンの状況の文も、選んだ言語で返る。訳の無い文とエンジン自身のログは日本語・原文のまま)。
 
@@ -154,7 +154,7 @@ cd h3-creator-studio
 | オプション | 意味 |
 |---|---|
 | `--no-models` | 環境だけ作る。モデルは後で(もう一度 setup を実行すると取得する) |
-| `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、編集タブの拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr`。後者は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
+| `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2`。`upscale-rtxvsr` は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
 | `--llm` | 同梱 LLM(約 5GB)と、画像・音声を読む投影ファイル(約 0.56GB。MV の「画像から作る」「曲から作る」用)も先に取得する。付けなくても、最初に使うときに取得する |
 | `--no-mv` | MV タブの音声処理(Demucs・librosa、CPU 版 torch。ダウンロード約 0.3〜0.4GB、ディスク約 1.3GB)を入れない(既定では `components/mvtools/` に入れる)。`--only mvtools` でこれだけ。`--mv` は以前の名残で、付けても何も変わらない |
 | `--ace-xl` | 音楽に XL モデルも入れる(約 45GB。既定は 2B のみで約 15GB) |
@@ -389,7 +389,7 @@ Thinking、シード(ランダム / 指定 / **同じ骨格で作り直す** = �
 - 操作のたびに **プレビュー**(短辺 480 の軽い MP4)を作り直す。作っている間は動画がぼけて、進みが出る。続けて操作すると、作りかけは中止して新しく作る。「プレビューは古い版です」と出たら、**作り直す** を押す。
 - **書き出し** は元の解像度の MP4(`outputs/video/edit_<ID>.mp4`。2 回目以降は `_2`…)で、ギャラリーに載る。数分かかることがある(進みが出る)。プレビューの下の「最後に書き出した動画」から保存でき、他のタブの入力欄にも落とせる。
 - 出力の寸法とフレームレートは、**先頭のクリップ** に合わせる(画像だけなら 1024×576・24fps)。大きさの違う動画は、縮めて黒い縁を付ける。
-- **拡大(AI アップスケール)**: 左の欄のいちばん下で **大きさ**(元のまま / 2 倍 / 3 倍 / 4 倍)と **方式** を選ぶと、書き出しのときだけ AI で解像度を上げる(プレビューには掛からない)。方式は **Real-ESRGAN(アニメ向け)**(どの GPU でも。線がくっきりして、アニメ・イラスト調に向く)と **RTX Video Super Resolution**(NVIDIA RTX 20 以降・ドライバ 570 以降。元に忠実で、実写調に向く。NVIDIA の独自ライセンスなので同梱せず、利用条件に同意して入れる)。どちらも任意導入で、欄の **入れる** ボタンか `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license`(Linux は `./setup.sh --only ...`)。長辺は 3840px まで。元の大きさの動画もギャラリーに残る。小さく何通りも作って、よいテイクだけを拡大するのが速い。詳しくは docs/USAGE.md の「拡大(AI アップスケール)」。
+- **拡大(AI アップスケール)**: 左の欄のいちばん下で **大きさ**(元のまま / 2 倍 / 3 倍 / 4 倍)と **方式** を選ぶと、書き出しのときだけ AI で解像度を上げる(プレビューには掛からない)。方式は **Real-ESRGAN(アニメ向け)**(どの GPU でも。線がくっきりして、アニメ・イラスト調に向く)と **RTX Video Super Resolution**(NVIDIA RTX 20 以降・ドライバ 570 以降。元に忠実で、実写調に向く。NVIDIA の独自ライセンスなので同梱せず、利用条件に同意して入れる)と **SeedVR2(高画質・時間がかかります)**(NVIDIA の GPU・VRAM 6GB 以上。拡散モデルで細部を描き足す。いちばんきれいだが時間がかかる)。どれも任意導入で、欄の **入れる** ボタンか `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license` / `.\setup.bat --only upscale-seedvr2`(Linux は `./setup.sh --only ...`)。長辺は 3840px まで。元の大きさの動画もギャラリーに残る。小さく何通りも作って、よいテイクだけを拡大するのが速い。詳しくは docs/USAGE.md の「拡大(AI アップスケール)」。
 
 **元に戻す / やり直す**: 操作 1 回が 1 段(最大 100 段)。管理役を再起動しても、戻せる。
 

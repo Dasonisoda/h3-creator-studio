@@ -691,14 +691,15 @@ Only at export, the resolution can be raised with AI (it doesn't apply while edi
 |---|---|---|
 | **Real-ESRGAN (anime)** | Crisp lines. Best for anime and illustration styles. On realistic footage it can flatten textures | Any GPU. A few tens of seconds for a 5-second clip |
 | **RTX Video Super Resolution** | Fast and faithful to the source. Good for realistic footage | NVIDIA RTX 20 series or newer with driver 570 or later. Proprietary NVIDIA software, so the studio doesn't bundle it (you agree to NVIDIA's terms and install it from PyPI) |
+| **SeedVR2 (high quality, slow)** | A diffusion model that draws in fine detail (skin, hair, fur, fabric). The best-looking result, for realistic and anime styles alike. Fine patterns can shimmer slightly | An NVIDIA GPU (RTX 20 / GTX 16 series or newer, 6GB VRAM or more). Slow (see the estimate below). Downloads about 7GB and uses about 11GB of disk |
 
-- **Recommended (auto)** (おすすめ(自動)): picks an installed, usable method automatically (RTX Video Super Resolution when both work). The note tells you which one.
-- **Install** (入れる): neither method is installed at first. Below the fields, each missing method is listed with an **Install** button, which starts the same install setup would do, in the background (progress shows right there; for RTX Video Super Resolution you're first asked to agree to NVIDIA's terms). From the command line: `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license` (Linux: `./setup.sh --only ...`). The tools live in `components/upscale/` (`[upscale] tools_dir`).
+- **Recommended (auto)** (おすすめ(自動)): picks an installed, usable method automatically (RTX Video Super Resolution when both work). The note tells you which one. SeedVR2 is slow, so auto never picks it (choose it under **Method**).
+- **Install** (入れる): neither method is installed at first. Below the fields, each missing method is listed with an **Install** button, which starts the same install setup would do, in the background (progress shows right there; for RTX Video Super Resolution you're first asked to agree to NVIDIA's terms). From the command line: `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license` / `.\setup.bat --only upscale-seedvr2` (Linux: `./setup.sh --only ...`). The tools live in `components/upscale/` (`[upscale] tools_dir`).
 - **The long edge is limited to 3840px** (`[upscale] max_edge`). If the chosen size would exceed it, the note says so and Export is disabled (pick a smaller size).
 - Both the upscaled video and **the original-size video** are added to the gallery (the upscaled one carries a tag such as "×2 Real-ESRGAN (anime)").
-- While a GPU generation (image, video, music video, short video) is running, upscaling waits for the GPU; the other edit operations and the preview don't wait.
+- While a GPU generation (image, video, music video, short video) is running, upscaling waits for the GPU; the other edit operations and the preview don't wait. While an upscale runs, GPU generation waits in turn (upscales run one at a time). SeedVR2 uses a lot of GPU memory, so before it starts, the engine on the GPU and the bundled LLM are taken off (they load again when next needed).
 - **Recommended workflow**: make several versions at a small size (low VRAM / fast), compare them, join only the good takes in the Edit tab, and **upscale just that one export**. Far faster than generating everything large.
-- A higher-quality method (SeedVR2) is planned for the next version.
+- **How long SeedVR2 takes**: a 5-second clip at 2× (512² → 1024², 124 frames) takes about 1 minute on an RTX PRO 5000 (48GB). On smaller GPUs it processes fewer frames at a time and moves parts of the model to system RAM to fit the free GPU memory, so it takes several to over ten times longer (tens of minutes for a 5-second clip on a 6GB-class GPU). Use it for the one video you want to finish, at a time you can leave it running (overnight, for example).
 
 #### Upscaling from the gallery
 
@@ -965,7 +966,7 @@ Deleting files directly makes them go out of sync with the gallery. Use the on-s
 | `tools_python` in `[mv]` | Python for music video and short video audio processing (empty means `components/mvtools/.venv`) |
 | `device` in `[mv]` | Device for vocal separation. Empty means CPU (`cuda` for GPU) |
 | `subtitle_font` in `[mv]` | Caption font. Empty means Noto Sans CJK JP |
-| `tools_dir` in `[upscale]` | Where the Edit tab's upscaling tools (Real-ESRGAN, RTX Video Super Resolution) are installed. Default `components/upscale` |
+| `tools_dir` in `[upscale]` | Where the upscaling tools (Real-ESRGAN, RTX Video Super Resolution, SeedVR2) are installed. Default `components/upscale` |
 | `max_edge` in `[upscale]` | Upper limit of the long edge after upscaling (px). Default 3840 |
 | `rtxvsr_quality` in `[upscale]` | Quality level of RTX Video Super Resolution. Default `ULTRA` |
 

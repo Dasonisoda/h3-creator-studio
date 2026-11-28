@@ -5,7 +5,8 @@
   export  : 元の寸法の MP4 を outputs/video/edit_<ID>.mp4(2 回目以降 _2…)に作り、ギャラリー(kind = video、tab = edit)に載せて、プロジェクトの output_id にする。
             params["upscale"]({"method", "scale", "width", "height"}。EditManager が studio/upscale.py の resolve で検証したもの)があれば、続けて
             その動画を AI で拡大して edit_<ID>_x<倍率>.mp4 に作り、2 本目としてギャラリーに載せる(output_id は拡大したほう)。拡大の道具は GPU の
-            VRAM を使うので、GPU のエンジンの生成が終わるのを待ってから始める。拡大だけが失敗したら、元の大きさの動画は残っている旨を添えて失敗にする
+            VRAM を使うので、studio/upscale.py の gpu_session の中で走らせる(ほかの拡大と 1 つずつ、GPU を押さえ、GPU のエンジンの生成が終わるのを待つ。
+            SeedVR2 はエンジンも GPU から降ろす)。拡大だけが失敗したら、元の大きさの動画は残っている旨を添えて失敗にする
 ジョブの params は {"project_id", "state"(頼んだ時点の状態の写し), ("seq": プレビューの番号), ("upscale": 拡大の指定)}。ffmpeg の引数は studio/editclip.py の render_args。
 ffmpeg は子プロセスとして別スレッドで走らせ、標準出力の -progress(out_time)から進みを出す。中止(cancel)は子プロセスを止める(拡大の道具も同じ _procs に入る)。
 """
@@ -248,14 +249,18 @@ async def run_export(job: Job, ctx: Ctx) -> None:
 
 # ---- 書き出した動画の AI 拡大 ----
 
-def _runner(job: Job, method: str, src: Path, dst: Path, scale: int, fps, work: Path):
-    """方式の実行(止まる処理)を、引数を束ねた関数にする。道具の場所は設定(studio.config.settings)から。"""
+def _runner(job: Job, method: str, src: Path, dst: Path, scale: int, fps, work: Path, size: tuple = None, free_mib=None):
+    """方式の実行(止まる処理)を、引数を束ねた関数にする。道具の場所は設定(studio.config.settings)から。
+    size は拡大後の (幅, 高さ)、free_mib は gpu_session が測った空き VRAM(どちらも SeedVR2 だけが使う)。"""
     try:
         ffmpeg = mv_audio._ffmpeg()
     except mv_audio.MvAudioError as e:
         raise JobFailed(e.message, e.log_tail) from e
     if method == "realesrgan":
         return functools.partial(upscale.run_realesrgan, job, upscale.realesrgan_exe(), src, dst, scale, fps, work, ffmpeg, _procs)
+    if method == "seedvr2":
+        return functools.partial(upscale.run_seedvr2, job, upscale.seedvr2_python(), upscale.seedvr2_repo(), upscale.seedvr2_models(), src, dst,
+                                 scale, fps, work, ffmpeg, _procs, size[0], size[1], free_mib=free_mib)
     return functools.partial(upscale.run_rtxvsr, job, upscale.rtxvsr_python(), src, dst, scale, fps, work, ffmpeg, _procs, upscale.rtxvsr_quality())
 
 
@@ -265,22 +270,25 @@ async def _upscale(job: Job, ctx: Ctx, pid: str, dest: Path, rec: dict, state: d
     method, scale = up["method"], int(up["scale"])
     out = upscale.upscaled_path(dest, scale)
     try:
-        await upscale.wait_gpu_idle(job, ctx)          # GPU のエンジンの生成が終わるまで待つ(ギャラリーの拡大と共通)
-        fn = _runner(job, method, dest, out, scale, state["fps"], edit_mod.work_dir(ctx.outputs_dir, pid) / "upscale")
-        await _in_thread(job, fn)
+        # ほかの拡大と 1 つずつ、GPU を押さえ、GPU のエンジンの生成が終わるまで待つ(ギャラリーの拡大と共通)
+        async with upscale.gpu_session(job, ctx, method) as session:
+            fn = _runner(job, method, dest, out, scale, state["fps"], edit_mod.work_dir(ctx.outputs_dir, pid) / "upscale",
+                         (up["width"], up["height"]), session.free_mib)
+            await _in_thread(job, fn)
     except JobFailed as e:
         raise JobFailed(f"{e.message}(元の大きさの動画はギャラリーに入っています)", e.log_tail) from e
     if job.cancel_requested:
         out.unlink(missing_ok=True)
         raise JobCancelled()
     job.progress, job.message = 0.99, "ギャラリーに登録しています"
+    width, height = await asyncio.to_thread(upscale.output_size, out, up["width"], up["height"])     # SeedVR2 は寸法を丸めることがある
     rec2 = await asyncio.to_thread(ctx.ledger.add_output, "video", out, job.tab, job.id, f"{base}_edit_x{scale}.mp4",
                                    {"project_id": pid, "state": state, "name": proj_name,
                                     "upscale": {"method": method, "scale": scale, "source_output_id": rec["id"]}},
-                                   width=up["width"], height=up["height"], duration_s=duration, fps=state["fps"])
+                                   width=width, height=height, duration_s=duration, fps=state["fps"])
     job.outputs.append(rec2["id"])
     ctx.ledger.update_edit_project(pid, output_id=rec2["id"])
-    log.info("編集 %s: %s ×%d で拡大しました → %s(%d×%d)", pid, upscale.METHODS[method]["ja"], scale, out.name, up["width"], up["height"])
+    log.info("編集 %s: %s ×%d で拡大しました → %s(%d×%d)", pid, upscale.METHODS[method]["ja"], scale, out.name, width, height)
 
 
 def record(params: dict) -> dict:

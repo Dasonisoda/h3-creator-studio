@@ -60,11 +60,13 @@ const UPSCALE = (() => {
     return inflight;
   };
 
-  // 方式を入れる(setup と同じ導入を裏で始める)。RTX Video Super Resolution は NVIDIA の利用条件への同意を先に聞く(accept_license)
+  // 方式を入れる(setup と同じ導入を裏で始める)。RTX Video Super Resolution は NVIDIA の利用条件への同意を先に聞く(accept_license)。
+  // SeedVR2 は数 GB を取得するので、大きさを先に確かめる
   U.install = async (x) => {
     const m = x && typeof x === "object" ? x : U.method(x) || { id: String(x || "") };
     if (!m.id) return;
     if (m.id === "rtxvsr" && !confirm(t("RTX Video Super Resolution は NVIDIA の独自ライセンスのソフトウェアです。入れると NVIDIA の利用条件に同意したことになります。\n{license_url}\n\n続けますか?", { license_url: m.license_url || "" }))) return;
+    if (m.id === "seedvr2" && !confirm(t("SeedVR2 を入れます。モデル(約 3.7GB)と CUDA 版の torch などを合わせて約 7GB をダウンロードし、ディスクを約 11GB 使います。回線次第で数十分かかります。\n\n続けますか?"))) return;
     U.installErr = "";
     clearTimeout(timer);
     try {

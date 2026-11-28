@@ -739,12 +739,14 @@ const EDIT_LOGIC = (() => {
     const parts = [];
     if (UP.error) parts.push(UP.error);
     else if (!tools) parts.push(t("拡大の方式を調べています…"));
-    else if (!plan.method && sel.value === "auto") parts.push(t("拡大の方式が入っていません。下の「入れる」で入れてください"));
+    else if (!plan.method && sel.value === "auto") parts.push((UP.method("seedvr2") || {}).usable ? t("「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください")      // SeedVR2 だけ入っている
+      : t("拡大の方式が入っていません。下の「入れる」で入れてください"));
     else if (plan.scale > 1 && plan.size) {
       parts.push(`${st.width}×${st.height} → ${plan.size[0]}×${plan.size[1]}` + (sel.value === "auto" ? `  ${UP.label(plan.method)}` : ""));
       if (plan.tooBig) parts.push(t("拡大後の長辺が {max}px を超えます", { max: tools.max_edge }));
       if (!plan.usable) parts.push(plan.hint || t("この方式はまだ使えません"));
       if (plan.method === "rtxvsr" && !(UP.method("rtxvsr") || {}).installed) parts.push(t("NVIDIA の利用条件に同意して入れる方式です"));      // 入れる前の案内
+      if (plan.method === "seedvr2") parts.push(t("細部を描き足す高画質の方式です。時間がかかり(GPU によっては数十分〜数時間)、拡大の間は GPU を使うほかの生成が待ちになります"));
     } else if (st && st.width) parts.push(t("{w}×{h}(元のまま)", { w: st.width, h: st.height }));
     ed("up-note").textContent = parts.join(" ");
     UP.renderTools(ed("up-tools"));        // 道具の欄: 入っていない方式ごとに「入れる」。導入中はその進み、失敗の理由も

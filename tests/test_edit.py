@@ -704,6 +704,28 @@ class EditHandlerTest(EditBase):
             asyncio.run(eh.run_export(job2, self.ctx))
         self.assertEqual((seen[0]["tool"], seen[0]["dst"].name, seen[0]["rest"]), (Path("/t/py"), f"edit_{pid}_2_x3.mp4", ("ULTRA",)))
 
+    def test_export_with_seedvr2_passes_the_size_and_registers_the_real_size(self):
+        v = self.create()
+        pid, seen = v["id"], []
+        job = self.upscale_job(v, "seedvr2", 2)
+
+        def run(job, python, repo, models, src, dst, scale, *rest, free_mib=None, audio=None):
+            seen.append({"python": python, "repo": repo, "models": models, "src": Path(src), "dst": Path(dst), "rest": rest, "free_mib": free_mib})
+            Path(dst).write_bytes(b"upscaled")
+            return Path(dst)
+        probe = {"width": 2558, "height": 1440, "fps": 24.0, "duration_s": 11.0}
+        with mock.patch.object(upscale, "run_seedvr2", run), mock.patch.object(upscale, "seedvr2_python", return_value=Path("/t/py")), \
+                mock.patch.object(upscale, "seedvr2_repo", return_value=Path("/t/repo")), mock.patch.object(upscale, "seedvr2_models", return_value=Path("/t/m")), \
+                mock.patch.object(upscale.gpu, "smi_mib", return_value=12000), mock.patch.object(upscale.media, "probe", return_value=probe):
+            asyncio.run(eh.run_export(job, self.ctx))
+        (call,) = seen
+        dest = self.root / "video" / f"edit_{pid}.mp4"
+        self.assertEqual((call["python"], call["repo"], call["models"], call["src"], call["dst"]),
+                         (Path("/t/py"), Path("/t/repo"), Path("/t/m"), dest, self.root / "video" / f"edit_{pid}_x2.mp4"))
+        self.assertEqual((call["rest"], call["free_mib"]), ((24, self.root / "edit" / pid / "upscale", "ffmpeg", eh._procs, 2560, 1440), 12000))
+        up = self.ledger.get_output(job.outputs[1])
+        self.assertEqual((up["width"], up["height"], up["params"]["upscale"]["method"]), (2558, 1440, "seedvr2"))
+
     def test_upscale_failure_keeps_the_original_and_says_so(self):
         v = self.create()
         job = self.upscale_job(v)

@@ -1,5 +1,6 @@
 """編集タブの書き出しの AI 拡大(studio/upscale.py と /api/upscale/tools)。子プロセスは Python の偽物、道具のファイルは空のファイル。"""
 import asyncio
+import os
 import sys
 import tempfile
 import threading
@@ -19,14 +20,15 @@ from tests.test_mvinstall import FakeProc
 JP_RE = r"[぀-ヿ一-鿿]"
 
 
-def fake_status(realesrgan=True, rtxvsr=False, hint_rtx="GPU の条件", hint_re="未導入") -> dict:
-    """status() の結果の偽物(テストが resolve に渡す)。"""
+def fake_status(realesrgan=True, rtxvsr=False, hint_rtx="GPU の条件", hint_re="未導入", seedvr2=False, hint_sv="SeedVR2 の条件") -> dict:
+    """status() の結果の偽物(テストが resolve に渡す)。auto は SeedVR2 を選ばない(本物と同じ)。"""
     def m(mid, usable, hint):
         d = upscale.METHODS[mid]
         return {"id": mid, "label": d["ja"], "label_en": d["en"], "scales": list(d["scales"]), "installed": usable, "usable": usable,
                 "installable": not usable, "hint": None if usable else hint, "license_url": d["license_url"]}
     usable = [x for x in upscale.AUTO_ORDER if {"realesrgan": realesrgan, "rtxvsr": rtxvsr}[x]]
-    return {"methods": [m("realesrgan", realesrgan, hint_re), m("rtxvsr", rtxvsr, hint_rtx)], "default": "auto", "auto_method": usable[0] if usable else None}
+    return {"methods": [m("realesrgan", realesrgan, hint_re), m("rtxvsr", rtxvsr, hint_rtx), m("seedvr2", seedvr2, hint_sv)], "default": "auto",
+            "auto_method": usable[0] if usable else None}
 
 
 class FakeSettings:
@@ -69,6 +71,20 @@ class ResolveTest(unittest.TestCase):
     def test_scale_one_or_no_method_means_no_upscale(self):
         for method, scale in ((None, 2), ("", 2), ("auto", 1), ("realesrgan", "1"), ("auto", None), ("auto", "")):
             self.assertIsNone(upscale.resolve(None, method, scale, 1280, 720, 3840, st=fake_status(False, False)), (method, scale))
+
+    def test_seedvr2_is_accepted_but_never_chosen_by_auto(self):
+        st = fake_status(realesrgan=False, rtxvsr=False, seedvr2=True)
+        self.assertEqual(upscale.resolve(None, "SeedVR2", 2, 512, 512, 3840, st=st), {"method": "seedvr2", "scale": 2, "width": 1024, "height": 1024})
+        self.assertEqual(upscale.resolve(None, "seedvr2", 3, 511, 509, 3840, st=st)["width"], 1532)                  # 動画は偶数に
+        self.assertEqual(upscale.resolve(None, "seedvr2", 3, 511, 509, 3840, st=st, kind="image")["width"], 1533)
+        with self.assertRaisesRegex(ValueError, "^「自動」は時間のかかる SeedVR2 を選びません"):           # SeedVR2 しか入っていなくても auto は選ばない
+            upscale.resolve(None, "auto", 2, 512, 512, 3840, st=st)
+        all_ = fake_status(realesrgan=True, rtxvsr=True, seedvr2=True)
+        self.assertEqual(upscale.resolve(None, "auto", 2, 512, 512, 3840, st=all_)["method"], "rtxvsr")
+        with self.assertRaisesRegex(ValueError, "^SeedVR2 の条件$"):
+            upscale.resolve(None, "seedvr2", 2, 512, 512, 3840, st=fake_status(seedvr2=False))
+        self.assertEqual(upscale.check_params({"method": "seedvr2", "scale": 4}, {"width": 320, "height": 240})["width"], 1280)
+        self.assertEqual(upscale.AUTO_ORDER, ("rtxvsr", "realesrgan"))
 
     def test_check_params(self):
         state = {"width": 640, "height": 360}
@@ -120,12 +136,24 @@ class StatusTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.settings = FakeSettings(self.root)
-        self.good = lambda: ["NVIDIA GeForce RTX 4070", "580.178.04", "8.9"]
+        self.good = lambda: ["NVIDIA GeForce RTX 4070", "580.178.04", "8.9", "12282"]
 
-    def install(self, method):
-        """道具が入った体にする(Linux と Windows の両方の置き場所に空のファイル)。"""
+    def install(self, method, settings=None, skip=()):
+        """道具が入った体にする(Linux と Windows の両方の置き場所に空のファイル。SeedVR2 のモデルは大きさだけある疎なファイル)。"""
+        settings = settings or self.settings
+        if method == "seedvr2":
+            for name, path in (("python", upscale.seedvr2_python(settings, "linux")), ("python", upscale.seedvr2_python(settings, "win32")),
+                               ("repo", upscale.seedvr2_repo(settings) / "inference_cli.py"),
+                               ("dit", upscale.seedvr2_models(settings) / upscale.SEEDVR2_DIT), ("vae", upscale.seedvr2_models(settings) / upscale.SEEDVR2_VAE)):
+                if name in skip:
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "wb") as f:
+                    if name in ("dit", "vae"):
+                        f.truncate(upscale.SEEDVR2_MODEL_MIN_BYTES + 1)
+            return
         for plat in ("linux", "win32"):
-            p = upscale.realesrgan_exe(self.settings, plat) if method == "realesrgan" else upscale.rtxvsr_python(self.settings, plat)
+            p = upscale.realesrgan_exe(settings, plat) if method == "realesrgan" else upscale.rtxvsr_python(settings, plat)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b"")
 
@@ -135,6 +163,13 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(upscale.realesrgan_exe(self.settings, "win32").name, "realesrgan-ncnn-vulkan.exe")
         self.assertEqual(upscale.rtxvsr_python(self.settings, "linux"), self.root / "components/upscale/rtxvsr/.venv/bin/python")
         self.assertEqual(upscale.rtxvsr_python(self.settings, "win32"), self.root / "components/upscale/rtxvsr/.venv/Scripts/python.exe")
+        sv = self.root / "components/upscale/seedvr2"
+        self.assertEqual((upscale.seedvr2_dir(self.settings), upscale.seedvr2_repo(self.settings), upscale.seedvr2_models(self.settings)),
+                         (sv, sv / "repo", sv / "models"))
+        self.assertEqual(upscale.seedvr2_python(self.settings, "linux"), sv / ".venv/bin/python")
+        self.assertEqual(upscale.seedvr2_python(self.settings, "win32"), sv / ".venv/Scripts/python.exe")
+        self.assertTrue(upscale.SEEDVR2_SCRIPT.is_file())
+        self.assertEqual(len(upscale.SEEDVR2_COMMIT), 40)
         self.assertEqual(upscale.tools_dir(FakeSettings(self.root, tools_dir="/abs/tools")), Path("/abs/tools"))
         self.assertEqual((upscale.max_edge(self.settings), upscale.rtxvsr_quality(FakeSettings(self.root, rtxvsr_quality="high"))), (3840, "HIGH"))
         self.assertTrue(upscale.RTXVSR_SCRIPT.is_file())
@@ -143,8 +178,8 @@ class StatusTest(unittest.TestCase):
     def test_nothing_installed(self):
         st = upscale.status(self.settings, smi=self.good, plat="linux")
         self.assertEqual((st["default"], st["auto_method"]), ("auto", None))
-        self.assertEqual([m["id"] for m in st["methods"]], ["realesrgan", "rtxvsr"])
-        re_, rtx = st["methods"]
+        self.assertEqual([m["id"] for m in st["methods"]], ["realesrgan", "rtxvsr", "seedvr2"])
+        re_, rtx, sv = st["methods"]
         self.assertEqual(set(re_), {"id", "label", "label_en", "scales", "installed", "usable", "installable", "hint", "license_url"})
         self.assertEqual((re_["label"], re_["label_en"], re_["scales"], re_["installed"], re_["usable"], re_["installable"], re_["license_url"]),
                          ("Real-ESRGAN(アニメ向け)", "Real-ESRGAN (anime)", [2, 3, 4], False, False, True, None))
@@ -152,14 +187,18 @@ class StatusTest(unittest.TestCase):
         self.assertEqual((rtx["installed"], rtx["usable"], rtx["installable"]), (False, False, True))
         self.assertIn("NVIDIA の利用条件への同意が要ります", rtx["hint"])
         self.assertEqual(rtx["license_url"], upscale.NVIDIA_LICENSE_URL)
+        self.assertEqual((sv["label"], sv["label_en"], sv["scales"], sv["installed"], sv["usable"], sv["installable"], sv["license_url"]),
+                         ("SeedVR2(高画質・時間がかかります)", "SeedVR2 (high quality, slow)", [2, 3, 4], False, False, True, None))
+        self.assertEqual(sv["hint"], "SeedVR2(高画質・時間がかかります)が入っていません。拡大の欄の「入れる」で入れてください(約 7GB のダウンロードです)")
 
     def test_installed_and_gpu_conditions(self):
         self.install("realesrgan")
         self.install("rtxvsr")
         st = upscale.status(self.settings, smi=self.good, plat="linux")
-        self.assertEqual([(m["installed"], m["usable"], m["hint"]) for m in st["methods"]], [(True, True, None), (True, True, None)])
+        self.assertEqual([(m["installed"], m["usable"], m["hint"]) for m in st["methods"]][:2], [(True, True, None), (True, True, None)])
         self.assertEqual(st["auto_method"], "rtxvsr")
-        for fields in (["GTX 1660", "580.1", "7.5"], ["RTX 4090", "580.1", "8.9"], ["RTX PRO 5000", "580.178.04", "12.0"]):
+        for fields in (["GTX 1660", "580.1", "7.5"], ["RTX 4090", "580.1", "8.9"], ["RTX PRO 5000", "580.178.04", "12.0"],
+                       ["RTX 4090", "580.1", "8.9", "24564"]):                       # 項目が 3 つでも 4 つでも(VRAM は SeedVR2 だけが見る)
             self.assertTrue(upscale.status(self.settings, smi=lambda: fields, plat="linux")["methods"][1]["usable"], fields)
         for fields, needle in ((["TITAN V", "580.1", "7.0"], "対応していません"), (["RTX 3060", "560.35.03", "8.6"], "ドライバが古い"), (None, "nvidia-smi")):
             st = upscale.status(self.settings, smi=lambda: fields, plat="linux")
@@ -174,6 +213,40 @@ class StatusTest(unittest.TestCase):
         self.assertTrue(upscale.status(self.settings, smi=lambda: ["RTX 4060", "570.86", "8.9"], plat="win32")["methods"][1]["usable"])
         self.assertFalse(upscale.status(self.settings, smi=lambda: ["RTX 4060", "570.86", "8.9"], plat="linux")["methods"][1]["usable"])
 
+    def test_seedvr2_installed_and_gpu_conditions(self):
+        sv = lambda st: st["methods"][2]
+        self.install("seedvr2")
+        st = upscale.status(self.settings, smi=self.good, plat="linux")
+        self.assertEqual((sv(st)["installed"], sv(st)["usable"], sv(st)["installable"], sv(st)["hint"]), (True, True, False, None))
+        self.assertIsNone(st["auto_method"])                                          # SeedVR2 だけ使えても auto は選ばない
+        for fields in (["RTX 2060", "580.1", "7.5", "6144"], ["RTX 3050 6GB", "580.1", "8.6", "5938"], ["RTX PRO 5000", "580.1", "12.0", "48935"]):
+            self.assertTrue(sv(upscale.status(self.settings, smi=lambda: fields, plat="linux"))["usable"], fields)
+        for fields, needle in ((["GTX 1080 Ti", "580.1", "6.1", "11264"], "GTX 1080 Ti は SeedVR2 に対応していません(RTX 20 / GTX 16 以降"),
+                               (["RTX 3050 Laptop", "580.1", "8.6", "4096"], "RTX 3050 Laptop の VRAM(4.0GB)では SeedVR2 を動かせません(6GB 以上が要ります)"),
+                               (["RTX 4070", "580.1", "8.9"], "NVIDIA の GPU の情報を読めません"), (None, "SeedVR2 は NVIDIA の GPU だけで使えます"),
+                               (["RTX", "580.1", "[N/A]", "8192"], "compute capability"), (["RTX", "580.1", "8.9", "[N/A]"], "GPU のメモリの量を読めません")):
+            m = sv(upscale.status(self.settings, smi=lambda: fields, plat="linux"))
+            self.assertEqual((m["installed"], m["usable"], m["installable"]), (True, False, False), fields)     # 入っていても、この GPU では使えない
+            self.assertIn(needle, m["hint"])
+        # 対応しない GPU では、入っていなくても「入れる」を出さない
+        m = sv(upscale.status(FakeSettings(self.root / "none"), smi=lambda: ["GTX 1080", "580.1", "6.1", "8192"], plat="linux"))
+        self.assertEqual((m["installed"], m["installable"]), (False, False))
+        # 途中で止まった導入(モデルが無い・小さすぎる)は「入れる」でやり直す
+        half = FakeSettings(self.root / "half")
+        self.install("seedvr2", half, skip=("dit",))
+        m = sv(upscale.status(half, smi=self.good, plat="linux"))
+        self.assertEqual((m["installed"], m["usable"], m["installable"]), (False, False, True))
+        self.assertEqual(m["hint"], "SeedVR2(高画質・時間がかかります)の導入が途中で止まっています。拡大の欄の「入れる」でもう一度入れてください(続きから入れます)")
+        (upscale.seedvr2_models(half) / upscale.SEEDVR2_DIT).write_bytes(b"x" * 10)
+        self.assertEqual(upscale.seedvr2_missing(half, "linux"), ["dit"])
+        self.assertEqual(upscale.seedvr2_missing(self.settings, "linux"), [])
+
+    def test_one_nvidia_smi_call_for_both_nvidia_methods(self):
+        smi = mock.Mock(return_value=self.good())
+        upscale.status(self.settings, smi=smi, plat="linux")
+        self.assertEqual(smi.call_count, 1)
+        self.assertEqual(upscale.SMI_FIELDS, ["name", "driver_version", "compute_cap", "memory.total"])
+
     def test_realesrgan_folder_without_executable(self):
         upscale.realesrgan_dir(self.settings).mkdir(parents=True)
         re_ = upscale.status(self.settings, smi=self.good, plat="linux")["methods"][0]
@@ -182,11 +255,22 @@ class StatusTest(unittest.TestCase):
 
     def test_hints_have_english(self):
         self.install("rtxvsr")
-        for fields in (self.good(), ["TITAN V", "580.1", "7.0"], ["RTX 3060", "560.35.03", "8.6"], None, ["RTX", "580.1", "[N/A]"]):
-            for m in upscale.status(FakeSettings(self.root / "none"), smi=lambda: fields, plat="linux")["methods"]:
-                if m["hint"]:
-                    self.assertNotRegex(i18n.tr(m["hint"], "en"), JP_RE, m["hint"])
-        self.assertNotRegex(i18n.tr(upscale.MSG_WAIT_GPU, "en"), JP_RE)
+        half = FakeSettings(self.root / "half")
+        self.install("seedvr2", half, skip=("vae",))
+        for settings in (FakeSettings(self.root / "none"), half):
+            for fields in (self.good(), ["TITAN V", "580.1", "7.0", "12288"], ["RTX 3060", "560.35.03", "8.6", "12288"], None, ["RTX", "580.1", "[N/A]"],
+                           ["RTX 3050", "580.1", "8.6", "4096"], ["RTX", "580.1", "8.6", "x"]):
+                for m in upscale.status(settings, smi=lambda: fields, plat="linux")["methods"]:
+                    if m["hint"]:
+                        self.assertNotRegex(i18n.tr(m["hint"], "en"), JP_RE, m["hint"])
+                    self.assertNotRegex(i18n.tr(m["label"], "en"), JP_RE, m["label"])
+        for text in (upscale.MSG_WAIT_GPU, upscale.MSG_WAIT_UPSCALE, upscale.MSG_VACATE, upscale.MSG_SEEDVR2_OOM,
+                     "AI 拡大(SeedVR2)が GPU を使っています", upscale._msg_upscaling("SeedVR2", 2, 0.4), "拡大の準備をしています(SeedVR2 ×3)",
+                     "拡大に失敗しました(入力の変換、ffmpeg): x", "拡大が 30 分以上進まないので止めました(python)"):
+            self.assertNotRegex(i18n.tr(text, "en"), JP_RE, text)
+        with self.assertRaises(ValueError) as cm:
+            upscale.resolve(None, "auto", 2, 512, 512, 3840, st=fake_status(False, False, seedvr2=True))
+        self.assertNotRegex(i18n.tr(str(cm.exception), "en"), JP_RE)
 
 
 class HelpersTest(unittest.TestCase):
@@ -440,10 +524,11 @@ class ToolsApiTest(unittest.TestCase):
         self.assertEqual(set(js), {"methods", "default", "auto_method", "installing", "progress_text", "error", "max_edge"})
         self.assertEqual((js["default"], js["auto_method"], js["installing"], js["progress_text"], js["error"]), ("auto", None, None, None, None))
         self.assertEqual(js["max_edge"], upscale.max_edge(main.settings))
-        self.assertEqual([m["id"] for m in js["methods"]], ["realesrgan", "rtxvsr"])
+        self.assertEqual([m["id"] for m in js["methods"]], ["realesrgan", "rtxvsr", "seedvr2"])
         self.assertEqual(set(js["methods"][0]), {"id", "label", "label_en", "scales", "installed", "usable", "installable", "hint", "license_url"})
         en = self.client.get("/api/upscale/tools", headers={"Accept-Language": "en"}).json()
         self.assertEqual(en["methods"][0]["label"], "Real-ESRGAN (anime)")                       # label は訳す項目
+        self.assertEqual(en["methods"][2]["label"], "SeedVR2 (high quality, slow)")
 
     def test_install_validation(self):
         r = self.client.post("/api/upscale/tools/install", json={"method": "waifu"})
@@ -487,6 +572,452 @@ class ToolsApiTest(unittest.TestCase):
                          (None, "拡大の道具(RTX Video Super Resolution)を入れられませんでした(終了コード 2)。logs/upscale-rtxvsr-install.log を見てください"))
         en = self.client.get("/api/upscale/tools", headers={"Accept-Language": "en"}).json()
         self.assertEqual(en["error"], "Could not install the upscaling tool (RTX Video Super Resolution) (exit code 2). See logs/upscale-rtxvsr-install.log")
+
+
+# SeedVR2 の CLI の実際のログ(2026-11-29、8GB に絞った 512² → 1024²)から抜いた行
+SEEDVR2_LOG = [
+    ("[00:15:59.588] 🎬   Input: 124 frames, 512x512px → Output: 1024x1024px (shortest edge: 1024px)", None),
+    ("[00:15:59.588] 🎬   Batch size: 21, Temporal overlap: 4, Seed: 42, Channels: RGB", None),
+    ("[00:15:59.589]  ━━━━━━━━ Phase 1: VAE encoding ━━━━━━━━", 0.0),
+    ("[00:15:59.783] 🎨 Encoding batch 1/8", 0.0),
+    ("[00:16:24.015] 🎨 Encoding batch 8/8", 0.175),
+    ("[00:16:25.042]  ━━━━━━━━ Phase 2: DiT upscaling ━━━━━━━━", 0.2),
+    ("[00:16:25.067] 🔀 BlockSwap: 32/32 transformer blocks + I/O components offloaded to CPU", None),
+    ("[00:16:38.937] 🎬 Upscaling batch 5/8", 0.3),
+    ("EulerSampler: 100%|██████████| 1/1 [00:03<00:00,  3.29s/it]", None),
+    ("[00:16:50.819]  ━━━━━━━━ Phase 3: VAE decoding ━━━━━━━━", 0.4),
+    ("[00:17:41.549] 🎨 Decoding batch 6/8", 0.725),
+    ("[00:18:05.805]  ━━━━━━━━ Phase 4: Post-processing ━━━━━━━━", 0.92),
+    ("[00:18:06.502] 📹 Post-processing batch 3/8", 0.9275),
+    ("[00:18:08.146] 🎬 Output assembled: 124 frames (152 computed with 28 overlap removed), Resolution: 1024x1024px, Channels: RGB", None),
+    ("[00:18:09.192] ✅ All upscaling processes completed successfully in 129.99s", 0.95),
+    ("[00:18:09.192] ⭐💝 https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler", None),
+]
+
+
+class SeedVR2ArgsTest(unittest.TestCase):
+    def tier_of(self, free_mib, kind="video"):
+        args, vae, env = upscale.seedvr2_args(free_mib, kind, 1024, 1024)
+        opt = lambda flag: args[args.index(flag) + 1] if flag in args else None
+        return {"batch": opt("--batch_size"), "vae": vae, "env": env, "tile": opt("--vae_decode_tile_size"), "swap": opt("--blocks_to_swap"),
+                "offload": opt("--dit_offload_device"), "overlap": opt("--temporal_overlap"), "args": args}
+
+    def test_tiers_by_free_vram_at_each_boundary(self):
+        expand = {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
+        G = 1024
+        cases = [(48 * G, ("61", 2.0, {}, None, None, None)), (40 * G, ("61", 2.0, {}, None, None, None)),
+                 (40 * G - 1, ("29", 0.5, expand, None, None, None)), (20 * G, ("29", 0.5, expand, None, None, None)),
+                 (20 * G - 1, ("21", 0.5, expand, "768", None, "cpu")), (10 * G, ("21", 0.5, expand, "768", None, "cpu")),
+                 (10 * G - 1, ("21", 0.5, expand, "512", "32", "cpu")), (7 * G, ("21", 0.5, expand, "512", "32", "cpu")),
+                 (7 * G - 1, ("13", 0.5, expand, "384", "32", "cpu")), (3000, ("13", 0.5, expand, "384", "32", "cpu")),
+                 (None, ("21", 0.5, expand, "512", "32", "cpu"))]          # 測れなければ 7〜10GB の段
+        for free, (batch, vae, env, tile, swap, offload) in cases:
+            t = self.tier_of(free)
+            self.assertEqual((t["batch"], t["vae"], t["env"], t["tile"], t["swap"], t["offload"]), (batch, vae, env, tile, swap, offload), free)
+            self.assertEqual(int(t["batch"]) % 4, 1)                                       # CLI のバッチは 4n+1
+            if tile:
+                self.assertEqual(t["tile"], t["args"][t["args"].index("--vae_encode_tile_size") + 1])
+                self.assertIn("--vae_encode_tiled", t["args"])
+                self.assertIn("--vae_decode_tiled", t["args"])
+            if swap:
+                self.assertIn("--swap_io_components", t["args"])
+                self.assertEqual(t["args"][t["args"].index("--vae_offload_device") + 1], "cpu")
+        self.assertEqual([upscale.seedvr2_tier(x) for x in (None, 0, 7 * 1024, 64 * 1024)], [3, 4, 3, 0])
+
+    def test_large_outputs_discount_the_free_vram_by_pixels(self):
+        G = 1024
+        # 24GB の GPU(空き 23730 MiB)で 1532×1526: 1024² 換算で 10.4GB → 10〜20GB の段(実機で batch 29 は OOM、この段は山 13.8GB で通った)
+        self.assertEqual(upscale.seedvr2_tier(23730, 1532 * 1526), 2)
+        self.assertEqual(upscale.seedvr2_args(23730, "video", 1532, 1526)[0][3:8], ["1526", "--max_resolution", "1532", "--batch_size", "21"])
+        self.assertEqual(upscale.seedvr2_tier(23730, 1024 * 1024), 1)                           # 1024² ちょうどは割り引かない
+        self.assertEqual(upscale.seedvr2_tier(23730, 512 * 512), 1)                             # 小さな出力でも上げない
+        self.assertEqual(upscale.seedvr2_tier(46 * G, 3840 * 2160), 4)                          # 48GB でも 4K は小さな段で
+        self.assertEqual(upscale.seedvr2_tier(80 * G, 2560 * 1440), 1)                          # 80GB の 1440p は 22.8GB 換算
+        self.assertEqual(upscale.seedvr2_tier(None, 1024 * 1024), 3)                            # 測れなければ 8GB とみなす
+        self.assertEqual(upscale.seedvr2_tier(None, 2048 * 2048), 4)
+
+    def test_common_args_and_images(self):
+        args, _, _ = upscale.seedvr2_args(30000, "video", 2560, 1440)
+        opt = lambda flag: args[args.index(flag) + 1]
+        self.assertEqual((opt("--dit_model"), opt("--resolution"), opt("--max_resolution"), opt("--temporal_overlap"), opt("--color_correction"),
+                          opt("--video_backend")), (upscale.SEEDVR2_DIT, "1440", "2560", "4", "lab", "ffmpeg"))
+        args, _, _ = upscale.seedvr2_args(30000, "video", 1280, 1600)                     # 縦長: 短辺は幅
+        self.assertEqual((args[args.index("--resolution") + 1], args[args.index("--max_resolution") + 1]), ("1280", "1600"))
+        for free in (50000, 30000, 12000, 8000, 5000):
+            t = self.tier_of(free, "image")
+            self.assertEqual((t["batch"], t["overlap"]), ("1", None), free)                 # 画像は 1 コマのバッチで、重ねは無し
+        self.assertEqual(self.tier_of(5000, "image")["tile"], "384")                          # 載せ方は動画と同じ段
+
+    def test_argv(self):
+        argv = upscale.seedvr2_argv("/t/py", "/t/models", "/v/a.mp4", "/w/out", "video", ["--x", "1"], 2.0)
+        self.assertEqual(argv, ["/t/py", str(upscale.SEEDVR2_SCRIPT), "--vae-mem", "2", "--", "/v/a.mp4", "--output", "/w/out",
+                                "--output_format", "mp4", "--model_dir", "/t/models", "--x", "1"])
+        self.assertEqual(upscale.seedvr2_argv("p", "m", "a.png", "o", "image", [], 0.5)[2:4], ["--vae-mem", "0.5"])
+        self.assertIn("png", upscale.seedvr2_argv("p", "m", "a.png", "o", "image", [], 0.5))
+        conv = upscale.seedvr2_input_args("ffmpeg", "/u/a.webm", "/w/input.mp4", 29.97)
+        self.assertEqual((conv[conv.index("-i") + 1], conv[conv.index("-r") + 1], conv[-1]), ("/u/a.webm", "29.97", "/w/input.mp4"))
+        self.assertIn("-an", conv)
+        self.assertEqual(conv[conv.index("-vf") + 1], "crop=trunc(iw/2)*2:trunc(ih/2)*2")              # 奇数の寸法の webm(実機で libx264 が断った)
+
+    def test_parse_log_lines(self):
+        for line, want in SEEDVR2_LOG:
+            self.assertEqual(upscale.parse_seedvr2(line), want, line)
+        for line in ("", None, "Decoding batch x/y", "Phase 9: x"):
+            self.assertIsNone(upscale.parse_seedvr2(line), line)
+
+    def test_failure_reason(self):
+        out = ["[00:00:01.000] 🎬 Processing video: a.mp4", "[00:00:02.000] ❌ [ERROR] Error during processing: Cannot open video file: a.mp4",
+               "[00:00:02.001] 🧹 Process 1 terminating - VRAM will be automatically freed", "[00:00:02.002] ⭐💝 https://github.com/numz/x"]
+        self.assertEqual(upscale.seedvr2_reason(out, "Traceback...\nValueError: x", 1), "Error during processing: Cannot open video file: a.mp4")
+        self.assertEqual(upscale.seedvr2_reason(out[:1], "Traceback...\nValueError: x\n", 1), "ValueError: x")
+        self.assertEqual(upscale.seedvr2_reason([], "", 2), "終了コード 2")
+        self.assertEqual(upscale.short_label("seedvr2"), "SeedVR2")
+        self.assertEqual(upscale.short_label("realesrgan"), "Real-ESRGAN")
+        self.assertEqual(upscale.short_label("rtxvsr"), "RTX Video Super Resolution")
+
+
+class SeedVR2FakeRun:
+    """upscale._run の代わり: SeedVR2 のスクリプトならログの行を流して out に出力を書き、ffmpeg なら出力のファイルを書く。"""
+
+    def __init__(self, code=0, write=True, lines=None, err=""):
+        self.code, self.write, self.err = code, write, err
+        self.lines = [x for x, _ in SEEDVR2_LOG] if lines is None else lines
+        self.calls, self.messages = [], []
+
+    def __call__(self, job, argv, procs, on_line=None, tick=None, env=None, cwd=None, stall_s=None):
+        self.calls.append({"argv": list(argv), "env": env, "cwd": cwd, "stall_s": stall_s, "procs": procs})
+        if argv[1] == str(upscale.SEEDVR2_SCRIPT):
+            for line in self.lines:
+                on_line(line)
+                self.messages.append(job.message)
+            if self.write:
+                src, out = Path(argv[argv.index("--") + 1]), Path(argv[argv.index("--output") + 1])
+                (out / (src.stem + (".mp4" if "mp4" in argv else ".png"))).write_bytes(b"sv")
+            return self.code, self.err
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+
+class SeedVR2RunnerTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.src = self.root / "video" / "edit_p.mp4"
+        self.src.parent.mkdir()
+        self.src.write_bytes(b"src")
+        self.dst = self.root / "video" / "edit_p_x2.mp4"
+        self.work = self.root / "edit" / "p" / "upscale"
+        self.job = Job(id="js", tab="edit", kind="edit.export", params={})
+
+    def run_it(self, fake, src=None, free=None, audio=upscale.AUDIO_COPY, w=1024, h=1024):
+        with mock.patch.object(upscale, "_run", fake):
+            return upscale.run_seedvr2(self.job, "/t/py", "/t/repo", "/t/models", src or self.src, self.dst, 2, 24.0, self.work, "/usr/bin/ffmpeg",
+                                       {}, w, h, free_mib=free, audio=audio)
+
+    def test_pipeline_runs_in_the_repo_finds_the_output_and_muxes_the_audio(self):
+        fake = SeedVR2FakeRun()
+        self.assertEqual(self.run_it(fake, free=30000), self.dst)
+        self.assertEqual(self.dst.read_bytes(), b"mp4")
+        cli, mux = fake.calls
+        argv = cli["argv"]
+        self.assertEqual(argv[:11], ["/t/py", str(upscale.SEEDVR2_SCRIPT), "--vae-mem", "0.5", "--", str(self.src), "--output", str(self.work / "out"),
+                                     "--output_format", "mp4", "--model_dir"])
+        self.assertEqual(argv[11], "/t/models")
+        self.assertEqual(argv[argv.index("--batch_size") + 1], "29")                          # 空き 30000 MiB → 20〜40GB の段
+        self.assertEqual((cli["cwd"], cli["stall_s"]), ("/t/repo", upscale.SEEDVR2_STALL_S))
+        self.assertEqual(cli["env"]["PYTHONUNBUFFERED"], "1")
+        self.assertTrue(cli["env"]["PATH"].startswith("/usr/bin" + os.pathsep))            # CLI の書き出しが呼ぶ ffmpeg
+        self.assertEqual(mux["argv"], upscale.mux_args("/usr/bin/ffmpeg", self.work / "out" / "edit_p.mp4", self.src, Path(str(self.dst) + ".part")))
+        self.assertIn("拡大しています(SeedVR2 ×2) 72%", fake.messages)                     # デコード 6/8 = 0.725
+        self.assertEqual(fake.messages[-1], "拡大しています(SeedVR2 ×2) 95%")
+        self.assertEqual((self.job.progress, self.job.message), (0.95, "拡大した動画に音声を付けています"))
+        self.assertFalse(self.work.exists())
+        self.assertFalse(Path(str(self.dst) + ".part").exists())
+
+    def test_low_vram_env_and_vae_limit_on_a_large_gpu(self):
+        fake = SeedVR2FakeRun()
+        self.run_it(fake, free=None)
+        self.assertEqual(fake.calls[0]["env"]["PYTORCH_CUDA_ALLOC_CONF"], "expandable_segments:True")
+        self.dst.unlink()
+        fake = SeedVR2FakeRun()
+        self.run_it(fake, free=46000)
+        self.assertEqual(fake.calls[0]["argv"][3], "2")                                        # 40GB 以上の空き: VAE の分割上限 2.0
+
+    def test_progress_never_goes_back(self):
+        fake = SeedVR2FakeRun(lines=["Phase 3: VAE decoding", "Decoding batch 5/8", "Decoding batch 2/8", "Phase 1: VAE encoding"])
+        self.run_it(fake)
+        self.assertEqual(fake.messages, ["拡大しています(SeedVR2 ×2) 40%", "拡大しています(SeedVR2 ×2) 66%", "拡大しています(SeedVR2 ×2) 66%",
+                                         "拡大しています(SeedVR2 ×2) 66%"])
+
+    def test_non_mp4_input_is_converted_first_and_audio_is_reencoded(self):
+        webm = self.root / "uploads" / "clip.webm"
+        webm.parent.mkdir()
+        webm.write_bytes(b"webm")
+        fake = SeedVR2FakeRun()
+        self.run_it(fake, src=webm, audio=upscale.AUDIO_AAC)
+        conv, cli, mux = fake.calls
+        self.assertEqual(conv["argv"], upscale.seedvr2_input_args("/usr/bin/ffmpeg", webm, self.work / "input.mp4", 24.0))
+        self.assertEqual(cli["argv"][cli["argv"].index("--") + 1], str(self.work / "input.mp4"))
+        self.assertEqual(mux["argv"], upscale.mux_args("/usr/bin/ffmpeg", self.work / "out" / "input.mp4", webm, Path(str(self.dst) + ".part"),
+                                                       upscale.AUDIO_AAC))
+
+    def test_out_of_memory_and_other_failures_leave_nothing(self):
+        oom = "Traceback (most recent call last):\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB"
+        for fake, message in ((SeedVR2FakeRun(code=1, write=False, err=oom), upscale.MSG_SEEDVR2_OOM),
+                              (SeedVR2FakeRun(code=1, write=False, lines=["[00:00:01.000] ❌ [ERROR] Error during processing: CUDA out of memory."]),
+                               upscale.MSG_SEEDVR2_OOM),
+                              (SeedVR2FakeRun(code=1, write=False, lines=["[00:00:01.000] ❌ [ERROR] Error during processing: bad input", "⭐💝 https://x"]),
+                               "拡大に失敗しました(SeedVR2): Error during processing: bad input"),
+                              (SeedVR2FakeRun(code=0, write=False), "拡大に失敗しました(SeedVR2): 拡大した動画ができませんでした"),
+                              (SeedVR2FakeRun(code=1, write=True, err="boom"), "拡大に失敗しました(SeedVR2): boom")):
+            with self.assertRaises(JobFailed) as cm:
+                self.run_it(fake)
+            self.assertEqual(cm.exception.message, message)
+            self.assertTrue(cm.exception.log_tail)
+            self.assertFalse(self.work.exists())
+            self.assertFalse(self.dst.exists())
+            self.assertFalse(Path(str(self.dst) + ".part").exists())
+            self.assertEqual(len(fake.calls), 1)                                               # 音声は付けない
+        self.assertEqual(i18n.tr(upscale.MSG_SEEDVR2_OOM, "en"),
+                         "Upscaling failed (SeedVR2): the GPU ran out of memory. Choose a smaller size or close other apps that use the GPU")
+
+    def test_a_recovered_out_of_memory_warning_is_not_a_failure(self):
+        fake = SeedVR2FakeRun(lines=["[00:00:01.000] ⚠️ [WARNING] OOM during decode: CUDA out of memory", "Phase 4: Post-processing"])
+        self.assertEqual(self.run_it(fake), self.dst)
+
+    def test_image(self):
+        src = self.root / "image" / "a.png"
+        src.parent.mkdir()
+        src.write_bytes(b"png")
+        dst = self.root / "image" / "a_x2.png"
+        work = self.root / "upscale" / "job"
+        work.mkdir(parents=True)
+        (work / "input.png").write_bytes(b"keep")                                              # 呼び出し側の入力(消さない)
+        fake = SeedVR2FakeRun(lines=["Phase 1: VAE encoding", "Encoding batch 1/1", "Phase 3: VAE decoding"])
+        with mock.patch.object(upscale, "_run", fake):
+            self.assertEqual(upscale.run_seedvr2_image(self.job, "/t/py", "/t/repo", "/t/models", src, dst, 2, work, {}, 1280, 720, free_mib=8000), dst)
+        (cli,) = fake.calls
+        argv = cli["argv"]
+        self.assertEqual((argv[argv.index("--output_format") + 1], argv[argv.index("--batch_size") + 1], argv[argv.index("--output") + 1], cli["cwd"]),
+                         ("png", "1", str(work / "seedvr2_out"), "/t/repo"))
+        self.assertNotIn("--temporal_overlap", argv)
+        self.assertEqual((argv[argv.index("--resolution") + 1], argv[argv.index("--max_resolution") + 1]), ("720", "1280"))
+        self.assertEqual((dst.read_bytes(), (work / "input.png").exists(), (work / "seedvr2_out").exists()), (b"sv", True, False))
+        self.assertEqual(fake.messages[-1], "拡大しています(SeedVR2 ×2) 40%")
+        dst.unlink()
+        with mock.patch.object(upscale, "_run", SeedVR2FakeRun(code=1, write=False, err="x")), self.assertRaisesRegex(JobFailed, r"^拡大に失敗しました\(SeedVR2\): x$"):
+            upscale.run_seedvr2_image(self.job, "/t/py", "/t/repo", "/t/models", src, dst, 2, work, {}, 1280, 720)
+        self.assertFalse(dst.exists() or (work / "seedvr2_out").exists())
+
+    def test_output_size_reads_the_file_and_falls_back(self):
+        with mock.patch.object(upscale.media, "probe", return_value={"width": 1530, "height": 1526, "fps": 24.0, "duration_s": 1.0}):
+            self.assertEqual(upscale.output_size("/x.mp4", 1532, 1526), (1530, 1526))
+        with mock.patch.object(upscale.media, "probe", return_value={"width": None, "height": None, "fps": None, "duration_s": None}):
+            self.assertEqual(upscale.output_size("/x.mp4", 1532, 1526), (1532, 1526))
+
+    def test_image_input_is_made_8bit_rgb_for_seedvr2(self):
+        from PIL import Image
+        gray = self.root / "gray.png"
+        Image.new("L", (20, 10), 128).save(gray)
+        work = self.root / "w"
+        self.assertEqual(upscale.prepare_image_input(gray, work), gray)                        # ほかの方式はそのまま
+        out = upscale.prepare_image_input(gray, work, rgb_only=True)
+        self.assertEqual(out, work / "input.png")
+        with Image.open(out) as im:
+            self.assertEqual((im.mode, im.size), ("RGB", (20, 10)))
+        rgba = self.root / "rgba.png"
+        Image.new("RGBA", (8, 8)).save(rgba)
+        self.assertEqual(upscale.prepare_image_input(rgba, work, rgb_only=True), rgba)        # 透過はそのまま(CLI が保つ)
+
+
+class SessionSched:
+    """gpu_session が使う scheduler の口の偽物(押さえ・降ろす・仕事中の印)。呼ばれた順を events に残す。"""
+
+    def __init__(self, events, busy=None):
+        self.events, self._busy, self.gpu_holds = events, busy if busy is not None else {}, {}
+
+    def hold_gpu(self, holder, reason):
+        self.gpu_holds[holder] = reason
+        self.events.append(("hold", holder, reason))
+
+    def release_gpu(self, holder):
+        self.gpu_holds.pop(holder, None)
+        self.events.append(("release", holder))
+
+    async def vacate_gpu(self):
+        self.events.append("vacate")
+        return ["h3"]
+
+
+class SessionLlm:
+    def __init__(self, events):
+        self.events = events
+
+    async def release_before_gpu(self):
+        self.events.append("llm")
+        return True
+
+
+class GpuSessionTest(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        self.sched = SessionSched(self.events)
+        self.ctx = types.SimpleNamespace(sched=self.sched, llm=SessionLlm(self.events))
+        for p in (mock.patch.object(upscale, "GPU_WAIT_POLL_S", 0.01), mock.patch.object(gpu, "smi_mib", side_effect=self.smi)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def smi(self, field):
+        self.events.append(("smi", field))
+        return 22000
+
+    def job(self, jid="j1") -> Job:
+        return Job(id=jid, tab="video", kind="upscale.output", params={})
+
+    def test_seedvr2_holds_waits_frees_the_gpu_and_measures(self):
+        job = self.job()
+
+        async def go():
+            async with upscale.gpu_session(job, self.ctx, "seedvr2") as session:
+                self.events.append(("body", session.free_mib, dict(self.sched.gpu_holds), upscale._session_lock.locked()))
+        asyncio.run(go())
+        self.assertEqual(self.events, [("hold", "j1", "AI 拡大(SeedVR2)が GPU を使っています"), "llm", "vacate", ("smi", "free"),
+                                       ("body", 22000, {"j1": "AI 拡大(SeedVR2)が GPU を使っています"}, True), ("release", "j1")])
+        self.assertEqual(job.message, upscale.MSG_VACATE)
+        self.assertFalse(upscale._session_lock.locked())
+
+    def test_other_methods_only_hold(self):
+        for method, label in (("realesrgan", "Real-ESRGAN"), ("rtxvsr", "RTX Video Super Resolution")):
+            self.events.clear()
+
+            async def go():
+                async with upscale.gpu_session(self.job(), self.ctx, method) as session:
+                    self.events.append(("body", session.free_mib))
+            asyncio.run(go())
+            self.assertEqual(self.events, [("hold", "j1", f"AI 拡大({label})が GPU を使っています"), ("body", None), ("release", "j1")], method)
+
+    def test_hold_is_released_on_failure_and_on_cancel_while_waiting(self):
+        async def fail():
+            async with upscale.gpu_session(self.job(), self.ctx, "seedvr2"):
+                raise JobFailed("x")
+        with self.assertRaises(JobFailed):
+            asyncio.run(fail())
+        self.assertEqual((self.events[-1], self.sched.gpu_holds, upscale._session_lock.locked()), (("release", "j1"), {}, False))
+        # GPU の生成が終わるのを待っている間の中止
+        self.events.clear()
+        self.sched._busy["h3"] = 1
+        job = self.job("j2")
+
+        async def cancel_while_waiting():
+            asyncio.get_running_loop().call_later(0.05, lambda: setattr(job, "cancel_requested", True))
+            async with upscale.gpu_session(job, self.ctx, "seedvr2"):
+                self.events.append("body")
+        with self.assertRaises(JobCancelled):
+            asyncio.run(cancel_while_waiting())
+        self.assertEqual(self.events, [("hold", "j2", "AI 拡大(SeedVR2)が GPU を使っています"), ("release", "j2")])
+        self.assertEqual((job.message, self.sched.gpu_holds, upscale._session_lock.locked()), (upscale.MSG_WAIT_GPU, {}, False))
+        # 管理役の停止(タスクの取り消し)でも外す
+        self.events.clear()
+        self.sched._busy.clear()
+
+        async def stopped():
+            async with upscale.gpu_session(self.job("j3"), self.ctx, "realesrgan"):
+                raise asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(stopped())
+        self.assertEqual((self.events[-1], upscale._session_lock.locked()), (("release", "j3"), False))
+
+    def test_upscales_run_one_at_a_time(self):
+        order, j1, j2, j3 = [], self.job("a"), self.job("b"), self.job("c")
+
+        async def one(job, hold_s):
+            async with upscale.gpu_session(job, self.ctx, "realesrgan"):
+                order.append(("start", job.id, dict(self.sched.gpu_holds)))
+                await asyncio.sleep(hold_s)
+                order.append(("end", job.id))
+
+        async def go():
+            first = asyncio.create_task(one(j1, 0.1))
+            await asyncio.sleep(0.02)
+            second = asyncio.create_task(one(j2, 0.0))
+            third = asyncio.create_task(one(j3, 0.0))
+            await asyncio.sleep(0.03)
+            self.assertEqual((j2.message, j3.message), (upscale.MSG_WAIT_UPSCALE, upscale.MSG_WAIT_UPSCALE))
+            j3.cancel_requested = True                                                      # 順番待ちの間の中止
+            await asyncio.gather(first, second, third, return_exceptions=True)
+            return third.exception()
+        exc = asyncio.run(go())
+        self.assertIsInstance(exc, JobCancelled)
+        self.assertEqual(order, [("start", "a", {"a": "AI 拡大(Real-ESRGAN)が GPU を使っています"}), ("end", "a"),
+                                 ("start", "b", {"b": "AI 拡大(Real-ESRGAN)が GPU を使っています"}), ("end", "b")])
+        self.assertNotIn(("hold", "c", "AI 拡大(Real-ESRGAN)が GPU を使っています"), self.events)          # 待っていただけの c は押さえない
+        self.assertFalse(upscale._session_lock.locked())
+
+    def test_a_sched_without_holds_still_works(self):
+        async def go():
+            async with upscale.gpu_session(self.job(), types.SimpleNamespace(sched=types.SimpleNamespace(_busy={})), "seedvr2") as session:
+                return session.free_mib
+        self.assertEqual(asyncio.run(go()), 22000)
+
+
+class SeedVR2ScriptTest(unittest.TestCase):
+    """scripts/upscale_seedvr2.py を本物の Python で動かす(SeedVR2 の本体の代わりに、同じ名前の小さな偽物を cwd に置く)。"""
+
+    FAKE_CLI = (
+        "import sys\n"
+        "from src.models.video_vae_v3.modules.video_vae import VideoAutoencoderKL\n"
+        "from src.models.video_vae_v3.modules.attn_video_vae import VideoAutoencoderKLWrapper, Inner\n"
+        "a, b, c = VideoAutoencoderKL(), VideoAutoencoderKLWrapper(), Inner()\n"
+        "for m in (a, b): m.set_memory_limit(conv_max_mem=0.5, norm_max_mem=0.5)\n"
+        "c.set_memory_limit(0.5)\n"
+        "print('argv', sys.argv[1:], 'limits', a.got, b.got, c.got, 'name', __name__, flush=True)\n"
+        "sys.exit(int(sys.argv[-1]))\n")
+    VAE = ("class VideoAutoencoderKL:\n"
+           "    got = None\n"
+           "    def set_memory_limit(self, conv_max_mem, norm_max_mem):\n"
+           "        self.got = (conv_max_mem, norm_max_mem)\n")
+    ATTN = ("class VideoAutoencoderKLWrapper:\n"
+            "    got = None\n"
+            "    def set_memory_limit(self, conv_max_mem, norm_max_mem):\n"
+            "        self.got = (conv_max_mem, norm_max_mem)\n"
+            "class Inner:\n"
+            "    got = None\n"
+            "    def set_memory_limit(self, value):\n"
+            "        self.got = value\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        mods = self.repo / "src" / "models" / "video_vae_v3" / "modules"
+        mods.mkdir(parents=True)
+        (self.repo / "inference_cli.py").write_text(self.FAKE_CLI, encoding="utf-8")
+        (mods / "video_vae.py").write_text(self.VAE, encoding="utf-8")
+        (mods / "attn_video_vae.py").write_text(self.ATTN, encoding="utf-8")
+
+    def run_script(self, *args, cwd=None):
+        import subprocess
+        return subprocess.run([sys.executable, str(upscale.SEEDVR2_SCRIPT), *args], cwd=cwd or self.repo, capture_output=True, text=True,
+                              encoding="utf-8", timeout=60)
+
+    def test_default_limit_runs_the_cli_untouched_and_keeps_the_exit_code(self):
+        r = self.run_script("--vae-mem", "0.5", "--", "in.mp4", "--output", "o", "3")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("argv ['in.mp4', '--output', 'o', '3'] limits (0.5, 0.5) (0.5, 0.5) 0.5 name __main__", r.stdout)
+        self.assertNotIn("[upscale_seedvr2]", r.stdout)
+
+    def test_a_larger_limit_patches_only_the_two_vae_classes(self):
+        r = self.run_script("--vae-mem", "2", "--", "x.png", "0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("limits (2.0, 2.0) (2.0, 2.0) 0.5", r.stdout)                            # 1 つの値の層はそのまま
+        self.assertIn("[upscale_seedvr2] VAE memory_limit = 2 GiB (video_vae.VideoAutoencoderKL, attn_video_vae.VideoAutoencoderKLWrapper)", r.stdout)
+
+    def test_missing_repo_fails_with_a_reason(self):
+        with tempfile.TemporaryDirectory() as empty:
+            r = self.run_script("--", "a.mp4", cwd=empty)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("SeedVR2 の本体(inference_cli.py)が見つかりません", r.stderr)
 
 
 if __name__ == "__main__":

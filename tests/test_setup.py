@@ -632,6 +632,159 @@ class UpscaleToolsTest(unittest.TestCase):
             self.assertTrue(S.setup_rtxvsr(self.cfg, True, "linux", smi=lambda: ["NVIDIA RTX PRO 4000", "580.178.04", "12.0"]))
         self.assertEqual(step.call_count, 3)
 
+    GOOD_GPU = ["NVIDIA RTX PRO 4000 Blackwell", "580.178.04", "12.0", "24467"]
+
+    def sv_paths(self):
+        from studio import upscale
+        return (upscale.seedvr2_repo(self.cfg), upscale.seedvr2_venv(self.cfg), upscale.seedvr2_python(self.cfg, "linux"), upscale.seedvr2_models(self.cfg))
+
+    def test_seedvr2_refuses_unsupported_gpus_before_downloading(self):
+        with mock.patch.object(S, "run_step") as step, mock.patch.object(S, "ensure_uv_on_path") as uv:
+            for fields, needle in ((None, "SeedVR2 は NVIDIA の GPU だけで使えます"), (["GTX 1080", "580.1", "6.1", "8192"], "SeedVR2 に対応していません"),
+                                   (["RTX 3050 Laptop", "580.1", "8.6", "4096"], "6GB 以上が要ります"), (["RTX 4070", "580.1", "8.9"], "nvidia-smi")):
+                self.lines.clear()
+                self.assertFalse(S.setup_seedvr2(self.cfg, "linux", smi=lambda: fields), fields)
+                self.assertTrue(any(line.startswith("失敗しました: ") and needle in line for line in self.lines), (fields, self.lines))
+            step.assert_not_called()
+            uv.assert_not_called()
+        self.assertFalse((self.root / "up" / "seedvr2").exists())
+
+    def test_seedvr2_steps_clone_pin_venv_torch_requirements_and_models(self):
+        from studio import upscale
+        repo, venv, py, models = self.sv_paths()
+        steps = S.seedvr2_steps(repo, venv, py, models, head=None)
+        argvs = [s.argv for s in steps]
+        self.assertEqual(argvs[0], ["git", "clone", upscale.SEEDVR2_REPO_URL, str(repo)])
+        self.assertEqual(argvs[1], ["git", "-C", str(repo), "checkout", "--quiet", "f7362118d67db1045f4374428a0f5c814c7d0b7a"])
+        self.assertEqual(argvs[2], ["uv", "venv", "--python", "3.12", str(venv)])
+        self.assertEqual(argvs[3], ["uv", "pip", "install", "--python", str(py), "--index-url", "https://download.pytorch.org/whl/cu128",
+                                    "torch==2.11.0", "torchvision==0.26.0"])
+        self.assertEqual(argvs[4], ["uv", "pip", "install", "--python", str(py), "-r", str(repo / "requirements.txt")])
+        self.assertEqual(argvs[5][:2], [str(py), "-c"])
+        self.assertIn("download_weight('seedvr2_ema_3b_fp8_e4m3fn.safetensors', 'ema_vae_fp16.safetensors', " + repr(str(models)) + ")", argvs[5][2])
+        self.assertEqual(steps[5].cwd, str(repo))                                     # 本体の src を読むので cwd は repo
+        compile(argvs[5][2], "<download>", "exec")
+        # 別の版の取得物は、取り直さずに固定の版に合わせる。venv があれば作らない
+        again = [s.argv for s in S.seedvr2_steps(repo, venv, py, models, head="0" * 40, have_venv=True)]
+        self.assertEqual(again[:2], [["git", "-C", str(repo), "fetch", "--quiet", "origin"],
+                                     ["git", "-C", str(repo), "checkout", "--quiet", upscale.SEEDVR2_COMMIT]])
+        self.assertEqual([a[:3] for a in again[2:]], [["uv", "pip", "install"], ["uv", "pip", "install"], [str(py), "-c", again[4][2]]])
+        pinned = [s.argv for s in S.seedvr2_steps(repo, venv, py, models, head=upscale.SEEDVR2_COMMIT, have_venv=True)]
+        self.assertFalse(any(a[0] == "git" for a in pinned))
+
+    def fake_tools(self, models=True):
+        from studio import upscale
+        repo, venv, py, mdir = self.sv_paths()
+        touch(py)
+        touch(repo / "inference_cli.py")
+        (repo / ".git").mkdir(exist_ok=True)
+        if models:
+            for f in (upscale.SEEDVR2_DIT, upscale.SEEDVR2_VAE):
+                mdir.mkdir(parents=True, exist_ok=True)
+                with open(mdir / f, "wb") as fh:
+                    fh.truncate(upscale.SEEDVR2_MODEL_MIN_BYTES + 1)
+
+    def sv_run(self, head=None, import_rc=0):
+        from studio import upscale
+        calls = []
+
+        def run(argv, **kw):
+            calls.append((list(argv), kw.get("cwd")))
+            if argv[:2] == ["git", "-C"]:
+                return types.SimpleNamespace(returncode=0, stdout=(head or upscale.SEEDVR2_COMMIT) + "\n", stderr="")
+            return types.SimpleNamespace(returncode=import_rc, stdout="", stderr="")
+        return run, calls
+
+    def test_seedvr2_ready_checks_imports_in_the_repo_and_model_sizes(self):
+        from studio import upscale
+        repo, venv, py, models = self.sv_paths()
+        run, calls = self.sv_run()
+        self.assertFalse(S.seedvr2_ready(py, repo, models, run))                    # 何も無い
+        self.fake_tools(models=False)
+        self.assertFalse(S.seedvr2_ready(py, repo, models, run))                    # モデルが無い
+        self.assertEqual(calls, [])
+        self.fake_tools()
+        self.assertTrue(S.seedvr2_ready(py, repo, models, run))
+        (argv, cwd), = calls
+        self.assertEqual((argv[:2], cwd), ([str(py), "-c"], str(repo)))
+        self.assertIn("from src.utils.downloads import download_weight", argv[2])
+        self.assertIn("torch.cuda.is_available()", argv[2])
+        self.assertIn("cv2", argv[2])
+        self.assertFalse(S.seedvr2_ready(py, repo, models, self.sv_run(import_rc=1)[0]))
+        (models / upscale.SEEDVR2_VAE).write_bytes(b"x")                             # 取得の途中で止まった大きさ
+        self.assertFalse(S.seedvr2_ready(py, repo, models, run))
+
+    def test_seedvr2_install_runs_the_steps_and_skips_when_ready(self):
+        repo, venv, py, models = self.sv_paths()
+        with mock.patch.object(S, "run_step", return_value=True) as step, mock.patch.object(S, "ensure_uv_on_path", return_value=True), \
+                mock.patch.object(S.shutil, "which", return_value="/usr/bin/git"), mock.patch.object(S, "seedvr2_ready", return_value=True) as ready:
+            self.assertTrue(S.setup_seedvr2(self.cfg, "linux", smi=lambda: self.GOOD_GPU, run=self.sv_run()[0]))
+        ready.assert_called_once()                                                    # 取得物が無ければ、確かめるのは入れた後だけ
+        self.assertEqual([c.args[0].argv[:2] for c in step.call_args_list][:3], [["git", "clone"], ["git", "-C"], ["uv", "venv"]])
+        self.assertEqual(step.call_count, 6)
+        self.assertEqual(step.call_args_list[0].args[1], self.root / "up" / "seedvr2")
+        self.assertIn(S.SEEDVR2_NOTICE, "\n".join(self.lines))
+        self.assertIn("約 7GB のダウンロード(CUDA 版の torch と CUDA の部品 約 3GB、モデル 約 3.7GB)で、ディスクには約 11GB 使います", S.SEEDVR2_NOTICE)
+        # 入っていて固定の版なら、何も取らない
+        self.fake_tools()
+        run, calls = self.sv_run()
+        with mock.patch.object(S, "run_step") as step, mock.patch.object(S, "ensure_uv_on_path") as uv:
+            self.assertTrue(S.setup_seedvr2(self.cfg, "linux", smi=lambda: self.GOOD_GPU, run=run))
+        step.assert_not_called()
+        uv.assert_not_called()
+        self.assertTrue(any("準備済みです" in line for line in self.lines))
+
+    def test_seedvr2_failures(self):
+        repo, venv, py, models = self.sv_paths()
+        # 取得に失敗したら、中途半端な repo を残さない
+        def failing(step, d):
+            if step.argv[:2] == ["git", "clone"]:
+                repo.mkdir(parents=True)
+                (repo / "half").write_text("x")
+                return False
+            return True
+        with mock.patch.object(S, "run_step", side_effect=failing), mock.patch.object(S, "ensure_uv_on_path", return_value=True), \
+                mock.patch.object(S.shutil, "which", return_value="/usr/bin/git"):
+            self.assertFalse(S.setup_seedvr2(self.cfg, "linux", smi=lambda: self.GOOD_GPU, run=self.sv_run()[0]))
+        self.assertFalse(repo.exists())
+        # git の取得物でない repo は消さずに断る
+        touch(repo / "inference_cli.py")
+        self.lines.clear()
+        with mock.patch.object(S, "run_step") as step:
+            self.assertFalse(S.setup_seedvr2(self.cfg, "linux", smi=lambda: self.GOOD_GPU, run=self.sv_run()[0]))
+        step.assert_not_called()
+        self.assertTrue(any("git の取得物ではありません" in line for line in self.lines))
+        self.assertTrue((repo / "inference_cli.py").exists())
+        shutil.rmtree(repo)
+        # git が無い
+        self.lines.clear()
+        with mock.patch.object(S.shutil, "which", return_value=None), mock.patch.object(S, "run_step") as step:
+            self.assertFalse(S.setup_seedvr2(self.cfg, "linux", smi=lambda: self.GOOD_GPU, run=self.sv_run()[0]))
+        step.assert_not_called()
+        self.assertTrue(any("git が見つかりません" in line for line in self.lines))
+        # 入れ終わっても読み込めない: 原因を出す(Linux は libGL の案内も)
+        self.lines.clear()
+        with mock.patch.object(S, "run_step", return_value=True), mock.patch.object(S, "ensure_uv_on_path", return_value=True), \
+                mock.patch.object(S.shutil, "which", return_value="/usr/bin/git"), mock.patch.object(S, "seedvr2_ready", return_value=False), \
+                mock.patch.object(S.subprocess, "call", return_value=1) as call:
+            self.assertFalse(S.setup_seedvr2(self.cfg, "linux", smi=lambda: self.GOOD_GPU, run=self.sv_run()[0]))
+        self.assertEqual(call.call_args.kwargs["cwd"], str(repo))
+        self.assertTrue(any("libgl1" in line for line in self.lines))
+
+    def test_only_upscale_seedvr2_touches_no_engine(self):
+        with mock.patch.object(S, "check_prerequisites") as pre, mock.patch.object(S, "setup_seedvr2", return_value=True) as sv, \
+                mock.patch.object(S, "offer_shortcut") as icon, mock.patch.object(S, "setup_mv") as mv, mock.patch.object(S, "component_steps") as comp, \
+                mock.patch.object(S, "git_clone") as clone, mock.patch.object(S, "load_settings", return_value=self.cfg):
+            self.assertEqual(S.main(["--only", "upscale-seedvr2"]), 0)
+            self.assertEqual(S.main(["--only", "upscale-seedvr2", "--no-models"]), 0)      # 画面の「入れる」(モデルは道具の一部なので取る)
+        for m in (pre, mv, icon, comp, clone):
+            m.assert_not_called()
+        self.assertEqual([c.args for c in sv.call_args_list], [(self.cfg,), (self.cfg,)])
+        text = "\n".join(self.lines)
+        self.assertIn("upscale-seedvr2 SeedVR2(高画質・時間がかかります)(編集タブの AI 拡大)", text)
+        self.assertIn(str(self.root / "up" / "seedvr2"), text)
+        self.assertEqual(S.split_upscale("upscale-seedvr2,h3"), (["seedvr2"], "h3"))
+
     def test_only_upscale_touches_no_engine_and_skips_the_shortcut(self):
         with mock.patch.object(S, "check_prerequisites") as pre, mock.patch.object(S, "setup_upscale", return_value=True) as up, \
                 mock.patch.object(S, "offer_shortcut") as icon, mock.patch.object(S, "setup_mv") as mv, \

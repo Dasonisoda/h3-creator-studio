@@ -11,6 +11,7 @@ import httpx
 from PIL import Image
 
 from studio.enhance import EnhanceError, enhance_prompt
+from studio.i18n import tr
 from studio.jobs import Ctx
 from studio.ledger import Ledger
 from studio.llm import LlmError
@@ -154,6 +155,39 @@ class EnhanceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await enhance_prompt(runner, "video", "猫"))["text"], "強化")
             # 載せるとき(fit / evict)だけ、先に LLM の VRAM を返す。載っていれば(ready)VRAM は要らない
             self.assertEqual(llm.events[:3], ["session+", "ensure h3", "llm"] if action == "ready" else ["release", "session+", "ensure h3"], action)
+
+    async def test_refuses_while_an_upscale_holds_the_gpu(self):
+        def held(llm):
+            sched = PlanSched(llm, "wait")
+            sched.gpu_holds = {"up1": "AI 拡大(SeedVR2)が GPU を使っています"}
+            sched.plan = lambda name: types.SimpleNamespace(action="wait", blockers=[], reason="AI 拡大(SeedVR2)が GPU を使っています")
+            return sched
+        runner, llm = self.runner(lambda r: httpx.Response(200, json={"result": "x"}), sched=held)
+        with self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(runner, "video", "猫")
+        self.assertEqual((cm.exception.status, cm.exception.message),
+                         (409, "MiniMax-H3 を GPU に載せられません(AI 拡大(SeedVR2)が GPU を使っています)。終わってからもう一度押してください"))
+        self.assertEqual(tr(cm.exception.message, "en"),
+                         "Cannot load MiniMax-H3 onto the GPU (AI upscaling (SeedVR2) is using the GPU). Press again when it is done")
+        self.assertEqual((llm.events, self.requests), ([], []))
+        # LLM の VRAM を返して待つ間に拡大が GPU を押さえた: 載せずに断る
+        made = []
+
+        def held_later(llm):
+            sched = MarkingSched(llm)
+            sched.action = "fit"
+            made.append(sched)
+
+            async def release():
+                llm.events.append("release")
+                sched.gpu_holds = {"up2": "AI 拡大(Real-ESRGAN)が GPU を使っています"}
+            llm.release_before_gpu = release
+            return sched
+        runner, llm = self.runner(lambda r: httpx.Response(200, json={"result": "x"}), sched=held_later)
+        with self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(runner, "video", "猫")
+        self.assertEqual(cm.exception.message, "MiniMax-H3 を GPU に載せられません(AI 拡大(Real-ESRGAN)が GPU を使っています)。終わってからもう一度押してください")
+        self.assertEqual((llm.events, made[0].marks, self.requests), (["release"], [], []))
 
     async def test_component_is_marked_busy_only_while_enhancing(self):
         """強化の最中に別の生成が、そのエンジンを GPU から降ろさないよう、仕事中の印を付ける(成功でも失敗でも外す)。"""
