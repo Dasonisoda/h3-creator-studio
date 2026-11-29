@@ -80,6 +80,17 @@ SEEDVR2_OVERLAP = 4                              # 動画のバッチの境目�
 # (24GB の GPU で 1532×1526 を batch 29 にすると VAE のエンコードで OOM、割り引いて選ぶ batch 21・768 の分割なら山 13.8GB で通った)
 _OFFLOAD = ("--dit_offload_device", "cpu", "--vae_offload_device", "cpu")
 _SWAP = ("--blocks_to_swap", "32", "--swap_io_components")
+# 重み(DiT 3.2GB + VAE 0.5GB)を CPU へ逃がすか・ブロックを入れ替えるかは、出力の大きさではなく空き VRAM そのもので決める。大きな出力で段を
+# 下げたとき、48GB の GPU でも重みを逃がしていて遅く、PC のメモリも余計に使っていた(2026-11-29、640×800 の 30 秒を ×4)
+SEEDVR2_WEIGHTS_RESIDENT_GIB = 16                # これ以上空いていれば、重みは GPU に置いたまま(逃がさない・入れ替えない)
+SEEDVR2_WEIGHTS_OFFLOAD_GIB = 10                 # これ以上なら CPU へ逃がすだけ(ブロックは入れ替えない)。未満は入れ替えも
+# PC のメモリ: CLI は 1 回に読んだコマの出力を全部 PC のメモリに持ち、書き出す前に写しも作る。640×800 の 720 コマを ×4(2560×3200)にしたら
+# 88GB に達して、メモリ不足で強制終了された(2026-11-29、RAM 94GB)。実測は出力の 1 画素あたり約 15 バイト。--chunk_size で、読んで書き出す
+# 単位を PC のメモリの空きに収める(つなぎ目は CLI が前のチャンクの最後のコマを重ねてつなぐ)
+SEEDVR2_RAM_BYTES_PER_PIXEL = 16
+SEEDVR2_RAM_BASE_GIB = 6                         # 走らせるだけで使う分(torch・CUDA・CPU へ逃がした重み)
+SEEDVR2_RAM_CHUNK_MAX_GIB = 24                   # 大きな PC でも、1 チャンクにはこれ以上使わない
+SEEDVR2_RAM_CHUNK_MIN_GIB = 2
 
 
 def _tiled(size: int) -> tuple:
@@ -477,16 +488,39 @@ def seedvr2_tier(free_mib, pixels: int = None) -> int:
     return next((i for i, tier in enumerate(SEEDVR2_TIERS) if gib >= tier[0]), len(SEEDVR2_TIERS) - 1)
 
 
-def seedvr2_args(free_mib, kind: str, width_out: int, height_out: int) -> tuple:
-    """SeedVR2 の CLI(inference_cli.py)の引数のうち、空き VRAM と出力の寸法で決まるもの → (引数の並び, VAE の分割上限 GiB, 足す環境変数)。
-    --resolution は出力の短辺、--max_resolution は長辺(CLI は短辺を合わせ、長辺をそこで抑え、偶数に切り下げる)。画像は 1 コマのバッチで、重ねは無し。"""
+def seedvr2_weights_args(free_mib) -> tuple:
+    """重みの置き方の引数(空き VRAM そのもので決める。出力の大きさは見ない)。"""
+    gib = float(SEEDVR2_UNKNOWN_FREE_MIB if free_mib is None else free_mib) / 1024
+    if gib >= SEEDVR2_WEIGHTS_RESIDENT_GIB:
+        return ()
+    return _OFFLOAD if gib >= SEEDVR2_WEIGHTS_OFFLOAD_GIB else _SWAP + _OFFLOAD
+
+
+def seedvr2_chunk(width_out: int, height_out: int, batch: int, avail_ram_bytes=None, frames: int = None) -> Optional[int]:
+    """1 回に読んで書き出すコマ数(--chunk_size)。PC のメモリの空きの半分から走らせる分を引き、出力 1 コマの使う量で割る
+    (SEEDVR2_RAM_CHUNK_MIN_GIB〜MAX_GIB に収める)。batch の倍数に切り下げる(半端なバッチを作らない)。全コマが収まるなら None(分けない)。"""
+    per_frame = SEEDVR2_RAM_BYTES_PER_PIXEL * int(width_out) * int(height_out)
+    avail = float(avail_ram_bytes) if avail_ram_bytes else 16 * 1024 ** 3
+    budget = min(SEEDVR2_RAM_CHUNK_MAX_GIB, max(SEEDVR2_RAM_CHUNK_MIN_GIB, avail / 1024 ** 3 / 2 - SEEDVR2_RAM_BASE_GIB)) * 1024 ** 3
+    n = max(int(batch), int(budget // per_frame) // int(batch) * int(batch))
+    return None if frames is not None and n >= int(frames) else n
+
+
+def seedvr2_args(free_mib, kind: str, width_out: int, height_out: int, avail_ram_bytes=None, frames: int = None) -> tuple:
+    """SeedVR2 の CLI(inference_cli.py)の引数のうち、空き VRAM・PC のメモリ・出力の寸法で決まるもの → (引数の並び, VAE の分割上限 GiB, 足す環境変数)。
+    --resolution は出力の短辺、--max_resolution は長辺(CLI は短辺を合わせ、長辺をそこで抑え、偶数に切り下げる)。画像は 1 コマのバッチで、重ねは無し。
+    バッチと VAE の分割は出力の画素数で割り引いた空き VRAM の段から、重みの置き方は空き VRAM そのものから、動画の --chunk_size は PC のメモリから。"""
     tier = SEEDVR2_TIERS[seedvr2_tier(free_mib, int(width_out) * int(height_out))]
     floor_gib, batch, vae_mem, extra = tier
+    extra = tuple(a for a in extra if a not in _OFFLOAD + _SWAP) + seedvr2_weights_args(free_mib)      # 段の分割(タイル)だけ残し、重みは別に決める
     w, h = int(width_out), int(height_out)
     args = ["--dit_model", SEEDVR2_DIT, "--resolution", str(min(w, h)), "--max_resolution", str(max(w, h)),
             "--batch_size", str(batch if kind == "video" else 1)]
     if kind == "video":
         args += ["--temporal_overlap", str(SEEDVR2_OVERLAP)]
+        chunk = seedvr2_chunk(w, h, batch, avail_ram_bytes, frames)
+        if chunk:
+            args += ["--chunk_size", str(chunk)]
     args += ["--color_correction", "lab", "--video_backend", "ffmpeg", *extra]      # opencv の書き出しは開けないことがあった
     env = {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"} if floor_gib < SEEDVR2_EXPANDABLE_BELOW_GIB else {}
     return args, vae_mem, env
@@ -545,6 +579,21 @@ _SEEDVR2_BATCH = {"Encoding": 1, "Upscaling": 2, "Decoding": 3, "Post-processing
 _SEEDVR2_PHASE_RE = re.compile(r"\bPhase ([1-4]):")
 _SEEDVR2_BATCH_RE = re.compile(r"\b(Encoding|Upscaling|Decoding|Post-processing) batch (\d+)\s*/\s*(\d+)")
 _SEEDVR2_ERROR_RE = re.compile(r"\[ERROR\]\s*(.+)$")
+_SEEDVR2_CHUNK_RE = re.compile(r"\bChunk (\d+)\s*/\s*(\d+):")
+
+
+def parse_seedvr2_chunk(line: str) -> Optional[tuple]:
+    """チャンク処理の「Chunk 2/6: …」の行 → (2, 6)。関係ない行は None。"""
+    m = _SEEDVR2_CHUNK_RE.search(line or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def seedvr2_overall(chunk: tuple, frac: float) -> float:
+    """チャンクの中の進み frac(0〜SEEDVR2_DONE)→ 全体の進み。chunk は (今のチャンク, チャンクの数)。「completed successfully」は全体の SEEDVR2_DONE。"""
+    i, n = chunk if chunk and chunk[1] > 0 else (1, 1)
+    if frac >= SEEDVR2_DONE:
+        return SEEDVR2_DONE if i >= n else round(SEEDVR2_DONE * i / n, 4)
+    return round(SEEDVR2_DONE * ((i - 1) + frac / SEEDVR2_DONE) / n, 4)
 
 
 def parse_seedvr2(line: str) -> Optional[float]:
@@ -564,13 +613,27 @@ def parse_seedvr2(line: str) -> Optional[float]:
     return None
 
 
+MSG_KILLED = "途中で強制終了されました(PC のメモリが足りなかった可能性があります。大きさか長さを下げてください)"
+_NOISE_RE = re.compile(r"warnings\.warn|Warning:|resource_tracker|^\s*warn\(", re.IGNORECASE)
+
+
+def last_reason(tail: str, code) -> str:
+    """stderr の末尾から、失敗の理由として出す 1 行。終了時の警告(resource_tracker のセマフォの片付けなど)は理由ではないので飛ばす。
+    シグナルで止められた(Linux のメモリ不足の強制終了など。終了コードが負か 137)なら、そう言う。"""
+    if isinstance(code, int) and (code < 0 or code == 137):
+        return MSG_KILLED
+    lines = [x.strip() for x in (tail or "").splitlines() if x.strip() and not _NOISE_RE.search(x)]
+    return lines[-1] if lines else f"終了コード {code}"
+
+
 def seedvr2_reason(out_lines, err_tail: str, code) -> str:
-    """失敗の理由の 1 行: CLI の「[ERROR] …」の最後の行、無ければ stderr の最後の行、無ければ終了コード(stdout の最後は宣伝の行なので使わない)。"""
+    """失敗の理由の 1 行: CLI の「[ERROR] …」の最後の行、無ければ stderr の最後の意味のある行(last_reason)。stdout の最後は宣伝の行なので使わない。"""
+    if isinstance(code, int) and (code < 0 or code == 137):
+        return MSG_KILLED
     errors = [m.group(1).strip() for m in (_SEEDVR2_ERROR_RE.search(x) for x in out_lines) if m]
     if errors:
         return errors[-1]
-    lines = [x for x in (err_tail or "").splitlines() if x.strip()]
-    return lines[-1] if lines else f"終了コード {code}"
+    return last_reason(err_tail, code)
 
 
 def ffmpeg_frame(line: str) -> Optional[int]:
@@ -668,8 +731,7 @@ def _run(job, argv: list, procs: dict, on_line: Callable[[str], None] = None, ti
 def _check(code: int, tail: str, out: Path, what: str) -> None:
     """終了コードと出力のファイルを確かめ、失敗なら JobFailed(stderr の最後の行を添える)。"""
     if code != 0 or not out.exists() or (out.is_file() and out.stat().st_size == 0):
-        last = tail.splitlines()[-1] if tail else f"終了コード {code}"
-        raise JobFailed(f"拡大に失敗しました({what}): {last}", tail)
+        raise JobFailed(f"拡大に失敗しました({what}): {last_reason(tail, code)}", tail)
 
 
 def _msg_upscaling(label: str, scale: int, frac: float) -> str:
@@ -801,16 +863,25 @@ def _seedvr2_run(job, python, repo, models, src: Path, out_dir: Path, kind: str,
     """SeedVR2 の CLI を走らせ、書いた出力のファイル(out_dir の中)を返す。進みは CLI のログの行から(parse_seedvr2)。
     失敗は JobFailed: VRAM 不足なら分かる言葉で(OOM の行は、自分で片づけてやり直して成功した時にも出るので、失敗した時だけ見る)。"""
     label = short_label("seedvr2")
-    args, vae_mem, env_extra = seedvr2_args(free_mib, kind, width_out, height_out)
+    import psutil      # 管理役の依存(gpu.py と同じ)
+    frames = media.frame_count(src) if kind == "video" else None
+    args, vae_mem, env_extra = seedvr2_args(free_mib, kind, width_out, height_out, psutil.virtual_memory().available, frames)
     argv = seedvr2_argv(python, models, src, out_dir, kind, args, vae_mem)
     out_lines = deque(maxlen=LOG_TAIL_LINES)
+    chunk = [(1, 1)]
 
     def on_line(line: str) -> None:
         if line.strip():
             out_lines.append(line)
+        c = parse_seedvr2_chunk(line)
+        if c:
+            chunk[0] = c
+            return
         frac = parse_seedvr2(line)
-        if frac is not None and frac > job.progress:         # 戻さない(OOM のやり直しで、同じバッチの行がもう一度出る)
-            job.progress, job.message = frac, _msg_upscaling(label, scale, frac)
+        if frac is not None:
+            frac = seedvr2_overall(chunk[0], frac)
+            if frac > job.progress:         # 戻さない(OOM のやり直しで、同じバッチの行がもう一度出る)
+                job.progress, job.message = frac, _msg_upscaling(label, scale, frac)
     job.progress, job.message = 0.0, _msg_upscaling(label, scale, 0.0)
     log.info("SeedVR2: 空き VRAM %s MiB → VAE の分割上限 %s GiB、%s", free_mib, vae_mem, " ".join(args))
     code, err = _run(job, argv, procs, on_line=on_line, env=_seedvr2_env(env_extra, ffmpeg), cwd=repo, stall_s=SEEDVR2_STALL_S)

@@ -60,6 +60,14 @@ def probe(path: Path) -> dict:
     return out
 
 
+def frame_count(path: Path) -> Optional[int]:
+    """動画のコマ数の見込み(長さ × コマ率。数え上げはしない)。読めなければ None。"""
+    info = probe(path)
+    if info.get("duration_s") and info.get("fps"):
+        return max(1, int(round(float(info["duration_s"]) * float(info["fps"]))))
+    return None
+
+
 def video_thumb(src: Path, dst: Path, width: int, at_s: float = 0.5) -> bool:
     """動画の at_s 秒の 1 コマを幅 width の JPEG にする。できなければ False。"""
     exe = _tool("ffmpeg")

@@ -595,6 +595,48 @@ SEEDVR2_LOG = [
 ]
 
 
+class SeedVR2MemoryTest(unittest.TestCase):
+    """大きな出力・長い動画: 重みの置き方は空き VRAM そのもので、PC のメモリはチャンクで抑える(2026-11-29、2560×3200 の 720 コマで RAM 88GB → 強制終了)。"""
+    G = 1024 ** 3
+
+    def test_weights_follow_raw_free_vram_not_output_size(self):
+        args, _, _ = upscale.seedvr2_args(46 * 1024, "video", 2560, 3200, 80 * self.G, 720)
+        self.assertIn("--batch_size", args)
+        self.assertEqual(args[args.index("--batch_size") + 1], "13")          # 大きな出力なので、バッチは小さな段
+        self.assertNotIn("--dit_offload_device", args)                        # でも 48GB なので重みは GPU に置いたまま
+        self.assertNotIn("--blocks_to_swap", args)
+        args, _, _ = upscale.seedvr2_args(6 * 1024, "video", 1024, 1024, 8 * self.G, 120)
+        self.assertIn("--blocks_to_swap", args)                               # 小さな GPU は今までどおり
+
+    def test_chunk_from_available_ram(self):
+        # 2560×3200 は 1 コマ約 131MB。空き 80GB → 1 チャンク 24GiB(上限)→ 196 コマ → batch 13 の倍数で 195
+        self.assertEqual(upscale.seedvr2_chunk(2560, 3200, 13, 80 * self.G, 720), 195)
+        self.assertEqual(upscale.seedvr2_chunk(1280, 1600, 13, 8 * self.G, 720), 65)          # 空きの少ない PC: 2GB の下限 → 65 コマ
+        self.assertIsNone(upscale.seedvr2_chunk(1024, 1024, 61, 80 * self.G, 124))           # 全部収まれば分けない
+        self.assertEqual(upscale.seedvr2_chunk(3840, 2160, 61, 1 * self.G, 720), 61)          # 少なくとも 1 バッチ
+        args, _, _ = upscale.seedvr2_args(46 * 1024, "video", 2560, 3200, 80 * self.G, 720)
+        self.assertEqual(args[args.index("--chunk_size") + 1], "195")
+        args, _, _ = upscale.seedvr2_args(46 * 1024, "image", 2560, 3200, 80 * self.G, None)
+        self.assertNotIn("--chunk_size", args)
+
+    def test_progress_spans_chunks(self):
+        self.assertEqual(upscale.parse_seedvr2_chunk("[00:01] 🎬 Chunk 2/4: 182 new + 4 context frames"), (2, 4))
+        self.assertIsNone(upscale.parse_seedvr2_chunk("Decoding batch 2/8"))
+        self.assertEqual(upscale.seedvr2_overall((1, 4), 0.0), 0.0)
+        self.assertEqual(upscale.seedvr2_overall((2, 4), 0.0), round(0.95 / 4, 4))
+        self.assertEqual(upscale.seedvr2_overall((4, 4), 0.475), round(0.95 * 3.5 / 4, 4))
+        self.assertEqual(upscale.seedvr2_overall((4, 4), 0.95), 0.95)
+        self.assertEqual(upscale.seedvr2_overall((1, 1), 0.4), 0.4)                         # 分けないときは今までどおり
+
+    def test_reason_skips_exit_warnings_and_names_the_kill(self):
+        warn = ("/usr/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects\n"
+                "  warnings.warn('resource_tracker: There appear to be %d '")
+        self.assertIn("PC のメモリが足りなかった", upscale.seedvr2_reason([], warn, -9))
+        self.assertIn("PC のメモリが足りなかった", upscale.last_reason(warn, 137))
+        self.assertEqual(upscale.last_reason("RuntimeError: boom\n" + warn, 1), "RuntimeError: boom")
+        self.assertEqual(upscale.last_reason(warn, 1), "終了コード 1")
+
+
 class SeedVR2ArgsTest(unittest.TestCase):
     def tier_of(self, free_mib, kind="video"):
         args, vae, env = upscale.seedvr2_args(free_mib, kind, 1024, 1024)
@@ -607,7 +649,8 @@ class SeedVR2ArgsTest(unittest.TestCase):
         G = 1024
         cases = [(48 * G, ("61", 2.0, {}, None, None, None)), (40 * G, ("61", 2.0, {}, None, None, None)),
                  (40 * G - 1, ("29", 0.5, expand, None, None, None)), (20 * G, ("29", 0.5, expand, None, None, None)),
-                 (20 * G - 1, ("21", 0.5, expand, "768", None, "cpu")), (10 * G, ("21", 0.5, expand, "768", None, "cpu")),
+                 (20 * G - 1, ("21", 0.5, expand, "768", None, None)), (16 * G, ("21", 0.5, expand, "768", None, None)),    # 16GB 以上は重みを逃がさない
+                 (16 * G - 1, ("21", 0.5, expand, "768", None, "cpu")), (10 * G, ("21", 0.5, expand, "768", None, "cpu")),
                  (10 * G - 1, ("21", 0.5, expand, "512", "32", "cpu")), (7 * G, ("21", 0.5, expand, "512", "32", "cpu")),
                  (7 * G - 1, ("13", 0.5, expand, "384", "32", "cpu")), (3000, ("13", 0.5, expand, "384", "32", "cpu")),
                  (None, ("21", 0.5, expand, "512", "32", "cpu"))]          # 測れなければ 7〜10GB の段
