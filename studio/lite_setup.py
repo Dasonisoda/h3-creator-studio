@@ -24,7 +24,7 @@ from .config import Settings
 LITE_VRAM_BELOW_GIB = 16.0
 LITE_RAM_BELOW_GIB = 30.0
 LITE_DISK_BELOW_GIB = 145.0
-NEED_DISK_GIB, NEED_DISK_NO_REF_GIB = 70, 55        # ライト版に要るディスク(一時領域込み。本体 12.5GB の変換で +12.5GB)
+NEED_DISK_GIB, NEED_DISK_NO_REF_GIB = 61, 48        # ライト版に要るディスク(入れ終わった後の大きさ。変換の一時領域は山を越えない)
 
 HF = "https://huggingface.co"
 SDCPP_URL = "https://github.com/leejet/stable-diffusion.cpp.git"
