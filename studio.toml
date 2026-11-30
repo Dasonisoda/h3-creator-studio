@@ -90,3 +90,18 @@ tools_dir = "components/llm"
 tools_dir = "components/upscale"
 max_edge = 3840
 rtxvsr_quality = "ULTRA"
+
+# 外付け SSD にモデルの重みを置く(docs/STORAGE.md。読み方は studio/storage.py)。ふつうは setup --storage <フォルダ> が studio.local.toml に書く。
+# 外付けを「倉庫」(ダウンロードとキャッシュ作りの置き場所)、内蔵の一部を「作業場」にする。生成のたびに重みをディスクから読む構成
+# (低 VRAM・低 RAM の MiniMax-H3 / H3-Image)だけ、毎回読む重みを管理役が作業場へ写して、そこから流す(外付けから直接読むと遅いため)。
+#   external_dir = 倉庫のフォルダ。空なら外付けを使わない(今までどおり、すべて内蔵)
+#   hot_dir      = 作業場のフォルダ(内蔵)。空なら <components_dir>/.hot
+#   hot_limit_gb = 作業場の上限(GB)。"auto" = この PC で一度に要るいちばん大きな組み合わせ + 1 割(最低 20GB。H3 なら約 44GB)。
+#                  通常の動画と MV(参照モード)をよく行き来するなら 80 にすると両方を残せる(切り替えのたびに 32GB を写し直さない)
+#   stage        = "auto"(毎回読む構成のときだけ写す)/ "always"(いつも写す)/ "never"(写さずに倉庫から直接読む)
+# エンジンごとの置き場所は [storage.placement] に h3 = "external" のように書く(setup が入れたときに書く。無いエンジンは内蔵)。
+[storage]
+external_dir = ""
+hot_dir = ""
+hot_limit_gb = "auto"
+stage = "auto"

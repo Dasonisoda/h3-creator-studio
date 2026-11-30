@@ -42,7 +42,7 @@ function buildRow(name, c) {
   const parts = {
     label: el("span", "label", c.label), badge: el("span", "badge"), tag: el("span", "tag", "GPU"),
     ext: el("span", "tag ext", t("外部")), port: el("span", "meta"), rss: el("span", "meta"),
-    btns: el("span", "btns"), log: el("pre", "log"),
+    btns: el("span", "btns"), log: el("pre", "log"), store: buildStoreBox(name),
   };
   parts.log.hidden = true;
   const mk = (text, fn) => { const b = el("button", "", text); b.onclick = fn; parts.btns.append(b); return b; };
@@ -53,9 +53,59 @@ function buildRow(name, c) {
     if (openLogs.has(name)) { openLogs.delete(name); parts.log.hidden = true; }
     else { openLogs.add(name); parts.log.hidden = false; await refreshLog(name); }
   });
-  row.append(parts.label, parts.badge, parts.tag, parts.ext, parts.port, parts.rss, parts.btns, parts.log);
+  row.append(parts.label, parts.badge, parts.tag, parts.ext, parts.port, parts.rss, parts.btns, parts.store.box, parts.log);
   $("rows").append(row);
   rows[name] = parts;
+}
+
+// 重みの置き場所(外付け SSD。web/storage.js)の、エンジンの行の下の欄: 外付けがつながっていない・作業場へ写している・内蔵に入れ直している、の文と、
+// 「もう一度確かめる」「ローカルに入れ直す」(つながっていないときだけ)。押されたのが断られたら、その理由も
+function buildStoreBox(name) {
+  const sb = { box: el("div", "storebox"), msg: el("span", "storemsg"), btns: el("span", "storebtns"), err: el("span", "storeerr") };
+  sb.box.hidden = true;
+  sb.bCheck = el("button", "mini", t("もう一度確かめる"));
+  sb.bCheck.type = "button";
+  sb.bCheck.title = t("外付けの SSD をつなぎ直したあとに押します");
+  sb.bCheck.onclick = () => STORAGE.check(name);
+  sb.bLocal = el("button", "mini", t("ローカルに入れ直す"));
+  sb.bLocal.type = "button";
+  sb.bLocal.title = t("このエンジンの重みを、内蔵の SSD に取り直します(確かめてから始めます)");
+  sb.bLocal.onclick = () => STORAGE.relocalize(name, sb.label || name);
+  sb.btns.append(sb.bCheck, sb.bLocal);
+  sb.box.append(sb.msg, sb.btns, sb.err);
+  return sb;
+}
+
+function renderStoreBox(sb, label, v) {
+  sb.label = label;
+  sb.box.hidden = !v;
+  if (!v) return;
+  sb.box.className = "storebox " + v.kind;
+  sb.msg.textContent = v.text;
+  sb.msg.hidden = !v.text;
+  sb.btns.hidden = !v.buttons;
+  const info = STORAGE.info;
+  sb.bCheck.disabled = STORAGE.checking;
+  sb.bLocal.disabled = STORAGE.checking || !!(info && info.relocalizing);
+  sb.err.textContent = v.err ? t("失敗: {error}", { error: v.err }) : "";
+  sb.err.hidden = !v.err;
+}
+
+// エンジンの欄の上の 1 行「重みの置き場所: 外付け …(作業場 …GB)」とつながりの札。外付けを使っていないときは出さない
+function renderStorage(s) {
+  const v = STORAGE.lineView();
+  $("storage").hidden = !v;
+  if (v) {
+    $("storage-text").textContent = v.text;
+    $("storage-text").title = v.title;
+    $("storage-conn").hidden = !v.external;
+    $("storage-conn").textContent = v.connected ? t("つながっています") : t("つながっていません");
+    $("storage-conn").className = "badge " + (v.connected ? "ready" : "error");
+    $("storage-err").textContent = v.error ? t("失敗: {error}", { error: v.error }) : "";
+    $("storage-err").hidden = !v.error;
+  }
+  for (const [name, c] of Object.entries(s.components || {})) if (rows[name]) renderStoreBox(rows[name].store, c.label, STORAGE.rowView(name, c.storage));
+  if (llmRow && s.llm) renderStoreBox(llmRow.store, t("同梱 LLM"), STORAGE.rowView("llm", s.llm.storage));
 }
 
 // POST が断られた(409 など)か通信に失敗した: 操作(operation)は作られていないので、いまの operation の id を覚えて、それが変わるまで失敗を出し続ける
@@ -142,6 +192,7 @@ function render(s) {
     if (openLogs.has(name)) refreshLog(name);
   }
   if (s.llm) renderLlm(s.llm);
+  renderStorage(s);
   showOp(s.operation);
   updateParts(s);
 }
@@ -162,7 +213,7 @@ function renderLlm(l) {
   if (!llmRow) {
     const row = el("div", "row");
     llmRow = { label: el("span", "label", t("同梱 LLM")), badge: el("span", "badge"), ext: el("span", "tag ext", t("外部")),
-      port: el("span", "meta"), rss: el("span", "meta"), dl: el("span", "meta"), btns: el("span", "btns") };
+      port: el("span", "meta"), rss: el("span", "meta"), dl: el("span", "meta"), btns: el("span", "btns"), store: buildStoreBox("llm") };
     llmRow.bStop = el("button", "", LANG === "en" ? "Stop" : "停止");      // i18n-skip エンジンの行と同じ(状態の「停止」と鍵を分ける)
     llmRow.bStop.title = t("止めても、次に LLM を使うときに自動で起動し直します");
     llmRow.bStop.onclick = async () => {
@@ -170,7 +221,7 @@ function renderLlm(l) {
       poll();
     };
     llmRow.btns.append(llmRow.bStop);
-    row.append(llmRow.label, llmRow.badge, llmRow.ext, llmRow.port, llmRow.rss, llmRow.dl, llmRow.btns);
+    row.append(llmRow.label, llmRow.badge, llmRow.ext, llmRow.port, llmRow.rss, llmRow.dl, llmRow.btns, llmRow.store.box);
     $("rows").append(row);
   }
   const state = l.state || "stopped";
@@ -194,7 +245,9 @@ function summarize(s) {
   if (op && op.steps.length) text += " - " + op.steps[op.steps.length - 1].msg;
   else if (starting) text += ` - ${starting.label}: ${STATE_LABEL[starting.state]}`;
   if (s.llm && s.llm.download) text += " - " + llmDownloadText(s.llm.download);      // 畳んでいても見えるように
-  return { text, error: !!(s.operation && s.operation.error) || comps.some((c) => c.state === "error") };
+  const store = STORAGE.summary(s);       // 外付けの SSD がつながっていない・内蔵に入れ直している(つながっていなくて使えないエンジンがあれば赤くして、欄を開く)
+  if (store) text += " - " + store.text;
+  return { text, error: !!(s.operation && s.operation.error) || comps.some((c) => c.state === "error") || !!(store && store.error) };
 }
 
 function updateParts(s) {
@@ -209,7 +262,11 @@ function updateParts(s) {
   $("parts-head").querySelector(".caret").textContent = partsCollapsed ? "▸" : "▾";
 }
 
-function toggleParts() { partsTouched = true; partsCollapsed = !partsCollapsed; if (lastStatus) updateParts(lastStatus); }
+function toggleParts() {
+  partsTouched = true;
+  partsCollapsed = !partsCollapsed;
+  if (lastStatus) { updateParts(lastStatus); STORAGE.tick(lastStatus, !partsCollapsed); }
+}
 $("parts-head").addEventListener("click", toggleParts);
 $("parts-head").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleParts(); } });
 
@@ -219,6 +276,7 @@ async function poll() {
   try {
     const s = await fetch("/api/status", { headers: langHeaders() }).then((r) => r.json());
     render(s);
+    STORAGE.tick(s, !partsCollapsed);       // 重みの置き場所(/api/storage)は、使っているときか欄を開いているときだけ 10 秒おき(入れ直しの間は 2 秒おき)
     busy = s.busy || Object.values(s.lanes || {}).some((l) => (l.running_jobs || []).length || l.queued);     // 仕事が走っている間は 1 秒おき
     if (s.jobs_done_counter != null) {
       if (doneCounter !== null && s.jobs_done_counter !== doneCounter) loadGallery();   // 履歴・ビューアも更新される
@@ -232,5 +290,11 @@ async function poll() {
 }
 
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));   // setTab は gallery.js
+
+// 置き場所の答えが変わった: 描き直す。確かめ終わった・入れ直しが終わったときは、エンジンの状態(/api/status)も読み直す
+STORAGE.onChange((finished) => {
+  if (finished) poll();
+  else if (lastStatus) { renderStorage(lastStatus); updateParts(lastStatus); }
+});
 
 poll();

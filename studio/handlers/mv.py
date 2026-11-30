@@ -415,6 +415,6 @@ HANDLERS = {
     "mv.analyze": Handler(component=None, normalize=normalize, run=run_analyze, cancel=cancel_task, gpu=False),
     "mv.listen": Handler(component=None, normalize=normalize, run=run_listen, cancel=cancel_task, gpu=False),
     "mv.script": Handler(component=None, normalize=normalize, run=run_script, cancel=cancel_task, gpu=False),
-    "mv.scene": Handler(component=h3.COMPONENT, normalize=normalize, run=run_scene, cancel=h3.cancel),
+    "mv.scene": Handler(component=h3.COMPONENT, normalize=normalize, run=run_scene, cancel=h3.cancel, needs=lambda job, ctx: "ref"),   # シーンは全部 Ref2VA
     "mv.assemble": Handler(component=None, normalize=normalize, run=run_assemble, cancel=cancel_task, gpu=False),
 }

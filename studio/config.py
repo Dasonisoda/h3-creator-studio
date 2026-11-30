@@ -62,6 +62,8 @@ class Settings:
         self.stop_on_switch = str(data.get("gpu", {}).get("stop_on_switch", "auto")).strip().lower()
         self.mv = dict(data.get("mv", {}))     # MV・ショート動画の音声処理などの設定。tools_python = Demucs と librosa の入った Python
         self.upscale = {**UPSCALE_DEFAULTS, **data.get("upscale", {})}     # 編集タブの書き出しの AI 拡大(道具の置き場所・長辺の上限・RTX VSR の品質)
+        # 外付け SSD に重みを置く設定(external_dir / hot_dir / hot_limit_gb / stage / placement)。読み方は studio/storage.py。無ければ今までどおり内蔵
+        self.storage = dict(data.get("storage", {}))
 
     def component_names(self) -> list[str]:
         return [n for n, c in self.components.items() if c.get("enabled", True)]

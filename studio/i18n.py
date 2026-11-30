@@ -753,6 +753,38 @@ EN = {
     "assets の {} 件目": "assets item {0}",
     "id が重なっています": "Duplicate id",
     "{} をギャラリーにコピーできません: {}": "Cannot copy {0} to the Gallery: {1}",
+
+    # ---- 外付け SSD に置いた重み(storage.py・scheduler.py・main.py・mvinstall.py。web/i18n.js の「倉庫」「作業場」と同じ語) ----
+    "外付けの SSD({})がつながっていません": "The external SSD ({0}) is not connected",
+    "外付けの SSD({})がつながっていません。つなぎ直してからもう一度試すか、エンジンの欄の「ローカルに入れ直す」で内蔵に取り直してください":
+        "The external SSD ({0}) is not connected. Reconnect it and try again, or use \"Reinstall locally\" in the engine panel "
+        "to download the weights again onto the internal SSD",
+    "外付けの SSD がつながっていませんが、載っているエンジンはそのまま使います(止めると起動できません)":
+        "The external SSD is not connected; the loaded engine keeps working (once stopped, it cannot start)",
+    "外付けから内蔵へ写しています {}/{}GB": "Copying from the external SSD to the internal SSD {0}/{1}GB",
+    "外付けから内蔵へ写しています {}/{}GB({})": "Copying from the external SSD to the internal SSD {0}/{1}GB ({2})",
+    "残り 約 {} 秒": "about {0} s left",
+    "残り 約 {} 分": "about {0} min left",
+    "外付けの読み出しが遅くなっています。setup --refresh-storage で戻ります":
+        "Reading from the external SSD has become slow. setup --refresh-storage restores the speed",
+    "{}。外付けの読み出しが遅くなっています。setup --refresh-storage で戻ります":
+        "{0}. Reading from the external SSD has become slow. setup --refresh-storage restores the speed",
+    "外付けから内蔵へ写しました({}GB、{} 秒、{}MB/s)": "Copied from the external SSD to the internal SSD ({0}GB in {1} s, {2}MB/s)",
+    "作業場の {} を消しました(しばらく使っていないため)": "Removed {0} from the work area (not used for a while)",
+    "作業場に空きが足りないので、{} は外付けから直接読みます(生成が遅くなります)":
+        "Not enough room in the work area, so {0} is read directly from the external SSD (generation will be slower)",
+    "{} を内蔵に写せませんでした({})。外付けから直接読みます(生成が遅くなります)":
+        "Could not copy {0} to the internal SSD ({1}). Reading it directly from the external SSD (generation will be slower)",
+    "エンジンが作った {} を外付けにも写しています": "Copying {0}, which the engine created, to the external SSD as well",
+    "{} の重みを写している途中で止めました": "Stopped while copying the {0} weights",
+    "作業場の準備に失敗しました({})。外付けから直接読みます(生成が遅くなります)":
+        "Preparing the work area failed ({0}). Reading directly from the external SSD (generation will be slower)",
+    "作業場の準備に失敗しました: {}": "Preparing the work area failed: {0}",
+    "{}の重み": "the {0} weights",
+    "エンジンの名前が不明です: {}(h3 / h3image / ace / llm のいずれか)": "Unknown engine name: {0} (one of h3 / h3image / ace / llm)",
+    "内蔵に取り直すには確認(confirm)が必要です": "Confirmation (confirm) is required to download the weights again onto the internal SSD",
+    "{} の重みはもう内蔵に置いています": "The {0} weights are already on the internal SSD",
+    "{} が動いています。止めてから入れ直してください": "{0} is running. Stop it before reinstalling",
 }
 
 # 型に当てはめる表: (正規表現, 英文)。決まった文字の多い型から試す(「{}の指定が…」より「境目 {} の指定が…」を先に)

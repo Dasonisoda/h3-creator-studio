@@ -32,6 +32,8 @@
 <section class="panel" id="parts">
   <h2 id="parts-head" role="button" tabindex="0" aria-expanded="true"><span class="caret">▾</span> <span data-i18n>エンジン</span> <span id="parts-summary" class="summary"></span></h2>
   <div id="parts-body">
+    <!-- 重みの置き場所(外付け SSD を使っているときだけ。web/storage.js と app.js の renderStorage。docs/STORAGE.md) -->
+    <div id="storage" class="storage" aria-label="重みの置き場所" data-i18n-aria hidden><span id="storage-text"></span><span id="storage-conn" class="badge" hidden></span><span id="storage-err" class="storage-err" hidden></span></div>
     <div id="rows"></div>
     <div id="opline" class="opline"></div>
   </div>
@@ -628,6 +630,7 @@
   </form>
 </dialog>
 <script src="i18n.js"></script>
+<script src="storage.js"></script>
 <script src="app.js"></script>
 <script src="viz.js"></script>
 <script src="upscale.js"></script>

@@ -31,9 +31,11 @@ def _is_win(plat: str = None) -> bool:
 
 
 def engine_env(cfg: Settings = None) -> dict:
-    """エンジンが受け取る環境変数。管理役は自分の環境に studio.toml の [components.h3.env] を重ねて渡す(procman.start)。"""
+    """エンジンが受け取る環境変数。管理役は自分の環境に studio.toml の [components.h3.env] を重ねて渡す(procman.start)。
+    外付けに置いたとき(studio/storage.py)は、キャッシュの場所を倉庫(外れていれば作業場の写し)にする。書いた env が勝つ。"""
+    from . import storage
     cfg = cfg or config.settings
-    return {**os.environ, **cfg.component_env(COMPONENT)}
+    return {**os.environ, **storage.check_env(COMPONENT, cfg), **storage.explicit_env(COMPONENT, cfg)}
 
 
 # ---- キャッシュの場所と有無 ----
@@ -301,10 +303,18 @@ def missing_message(command: str):
     return msg(MISSING_TEMPLATE, command=command)
 
 
+def ref_cache_hint(st: dict, cfg: Settings = None):
+    """ref_cache_state の結果から、要るのに無いときの案内(無ければ None)。外付けに置いていて外れているだけなら、作り方ではなく
+    「外付けの SSD がつながっていません」(作り直すと、つなぎ直したときに 32GB を無駄に作ることになる)。"""
+    from . import storage
+    if not (st["needed"] and not st["ready"]):
+        return None
+    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"])
+
+
 def ref_cache_error(cfg: Settings = None) -> Optional[str]:
     """参照モードに要るキャッシュが無ければ、その案内。要らない構成か、あれば None。"""
-    st = ref_cache_state(cfg)
-    return missing_message(st["command"]) if st["needed"] and not st["ready"] else None
+    return ref_cache_hint(ref_cache_state(cfg), cfg)
 
 
 def check_ref_cache(cfg: Settings = None) -> None:

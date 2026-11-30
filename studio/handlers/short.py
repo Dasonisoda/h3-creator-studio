@@ -310,6 +310,17 @@ async def run_scene(job: Job, ctx: Ctx) -> None:
     await mvh.record_scene(job, ctx, LABEL, pid, scene, res, clip, thumb, started, frames, tag)
 
 
+def scene_needs(job: Job, ctx: Ctx) -> str:
+    """要る重みの組(外付けの作業場に写すもの。studio/storage.py): run_scene と同じく、参照画像か口を合わせる読み上げがあれば
+    参照モード(/api/ref2va)用、無ければ本体(/api/t2va)。"""
+    proj = mvh._project(ctx, job)
+    p = proj["params"]
+    scene = next((s for s in proj["scenes"] if s["index"] == job.params["scene"]), None) or {}
+    voiceover = p.get("timeline") == "speech" and bool(p.get("voiceover"))
+    speech = bool(scene.get("speech")) and p.get("timeline") == "speech" and not voiceover
+    return "ref" if scene.get("refs") or speech else "base"
+
+
 # ---- short.assemble ----
 
 def _name(p: dict) -> str:
@@ -401,6 +412,6 @@ HANDLERS = {
     "short.analyze": Handler(component=None, normalize=normalize, run=run_analyze, cancel=mvh.cancel_task, gpu=False),
     "short.plan": Handler(component=None, normalize=normalize, run=run_plan, cancel=mvh.cancel_task, gpu=False),
     "short.script": Handler(component=None, normalize=normalize, run=run_script, cancel=mvh.cancel_task, gpu=False),
-    "short.scene": Handler(component=h3.COMPONENT, normalize=normalize, run=run_scene, cancel=h3.cancel),
+    "short.scene": Handler(component=h3.COMPONENT, normalize=normalize, run=run_scene, cancel=h3.cancel, needs=scene_needs),
     "short.assemble": Handler(component=None, normalize=normalize, run=run_assemble, cancel=mvh.cancel_task, gpu=False),
 }

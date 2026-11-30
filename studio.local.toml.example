@@ -51,3 +51,15 @@
 # tools_python = ""          # 空なら setup が既定で作る components/mvtools/.venv の Python(--no-mv で飛ばした人は、MV タブの「道具を入れる」か setup --only mvtools)
 # device = ""                # ボーカルの分離(Demucs)の装置。空なら CPU("cuda" で GPU)
 # subtitle_font = ""         # テロップの字体。空なら Noto Sans CJK JP(Windows は "Meiryo" など)
+
+# 外付け SSD にモデルの重みを置く(docs/STORAGE.md)。ふつうは setup --storage <フォルダ> が書く(手で書くより、こちらをすすめる)
+# [storage]
+# external_dir = "/media/you/ssd/yuzu-models"   # 倉庫(Windows は "E:/yuzu-models" など)。空なら外付けを使わない
+# hot_dir = ""                  # 作業場(内蔵)。空なら <components_dir>/.hot
+# hot_limit_gb = "auto"         # 作業場の上限。通常の動画と MV をよく行き来するなら 80
+# stage = "auto"                # "auto" / "always" / "never"
+# [storage.placement]           # 外付けに置いたエンジン(無いエンジンは内蔵)
+# h3 = "external"
+# h3image = "external"
+# ace = "external"
+# llm = "external"

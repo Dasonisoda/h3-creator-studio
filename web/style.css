@@ -64,6 +64,19 @@ pre.log[hidden] { display: none; }
 .caret { display: inline-block; width: 1em; }
 .summary { margin-left: 12px; font-weight: 400; color: var(--text); }
 .summary.err { color: var(--err); }
+/* 重みの置き場所(外付け SSD。web/storage.js): エンジンの欄の上の 1 行と、エンジンの行の下の欄(つながっていない・写している・入れ直している) */
+.storage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 0 0 6px; margin-bottom: 2px; border-bottom: 1px solid var(--line);
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.storage[hidden], .storage [hidden] { display: none; }
+.storage .badge { min-width: 0; font-size: 11px; }
+.storage-err { flex-basis: 100%; color: var(--err); }
+.storebox { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 2px 0; padding: 2px 0 2px 8px;
+  border-left: 3px solid var(--warn); font-size: 12px; color: var(--warn); }
+.storebox.staging, .storebox.relocalizing { border-left-color: var(--accent); color: var(--text); }
+.storebox.error { border-left-color: var(--err); }
+.storebox[hidden], .storebox [hidden] { display: none; }
+.storebtns { display: flex; gap: 6px; }
+.storeerr { flex-basis: 100%; color: var(--err); }
 
 .workspace { display: grid; grid-template-columns: 420px minmax(0, 1fr); grid-template-rows: minmax(360px, 1fr) 240px; gap: 0;
   height: calc(100vh - 212px); min-height: 640px; margin-top: -1px; }

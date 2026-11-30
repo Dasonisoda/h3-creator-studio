@@ -60,6 +60,8 @@ Storage breakdown (model sizes as installed through each engine's low-VRAM prepa
 | AivisSpeech (TTS) | About 1.2GB (release build; includes its own runtime and the standard voice model. The download is about 0.3GB) | — (included in the release build) |
 | Bundled LLM / Music Video tools | About 5.6GB (Gemma 4 E4B + projector file) / about 1.3GB | — |
 
+On PCs with a small internal SSD, the model weights can live on an external SSD (`setup --storage <folder>`; only the weights read on every generation are copied to the internal SSD). See "[Keeping model weights on an external SSD](docs/USAGE.en.md#keeping-model-weights-on-an-external-ssd)" in docs/USAGE.en.md.
+
 
 ## Supported OS
 
@@ -160,6 +162,7 @@ cd h3-creator-studio
 | `--no-mv` | Skip the Music Video tab's audio processing (Demucs, librosa, CPU torch; about 0.3–0.4GB download, about 1.3GB on disk), which is installed into `components/mvtools/` by default. `--only mvtools` installs just this. `--mv` is still accepted but does nothing |
 | `--ace-xl` | Also install the XL models for music (about 45GB; the default is 2B only, about 15GB) |
 | `--no-ref` | Skip the cache (about 32GB) for video reference mode (from references, Vocal Lock). For people who won't use reference mode (on Windows and on PCs with less than 48GB of RAM, this also rules out music videos and short videos that use reference images (lip-syncing narration to a person image, or using scenery images); to build it later, see "Troubleshooting") |
+| `--storage <folder>` / `--refresh-storage` | Put the model weights in a folder on an external SSD or similar (the warehouse), e.g. `.\setup.bat --storage D:\yuzu-models`. Only the weights read on every generation are copied to a work area on the internal SSD. setup checks that it is writable, the file system (exFAT gets a warning), free space, and speed before writing `[storage]`. Weights already on the internal SSD are not moved. `--storage local` makes later installs go to the internal SSD again. `--refresh-storage` rewrites the weights on the external SSD when old data has become slow to read. Details: "[Keeping model weights on an external SSD](docs/USAGE.en.md#keeping-model-weights-on-an-external-ssd)" in docs/USAGE.en.md |
 | `--components-dir <path>` | Change where engines are cloned |
 | `--clone-anyway` | Clone again even if the folders described in "Already have minimax-h3 etc." below exist |
 

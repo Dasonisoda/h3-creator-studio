@@ -29,7 +29,7 @@ from typing import Callable, Optional, Union
 
 import httpx
 
-from . import procman
+from . import procman, storage
 from .config import Settings
 from .gpu import smi_mib
 
@@ -221,6 +221,10 @@ def find_binary(cfg: Settings, gpu: bool) -> Optional[Path]:
 # ---- モデルの取得 ----
 
 def tools_dir_of(cfg: Settings) -> Path:
+    """llama-server と GGUF の置き場所。外付けに置いた([storage.placement] llm = "external")ときは <倉庫>/llm(studio/storage.py)。"""
+    ext = storage.llm_dir(cfg)
+    if ext is not None:
+        return ext
     p = Path(str(cfg.llm["tools_dir"])).expanduser()
     return p if p.is_absolute() else cfg.root / p
 
@@ -436,6 +440,10 @@ class Llm:
     async def _start(self) -> None:
         gpu = await asyncio.to_thread(use_gpu, self.mode)
         cpu_only = gpu and bool(self.busy())       # GPU の仕事が走っている(待っている)間は、GPU を隠して CPU だけで動かす
+        offline = storage.offline_message("llm", self.cfg)
+        if offline and (find_binary(self.cfg, gpu) is None or find_gguf(self.cfg) is None):
+            # 外付けに置いていて外れている: 取得し直さない(つながっていない場所に取りに行くと、内蔵の空きを使ってしまう)
+            raise LlmError(offline)
         try:
             exe = find_binary(self.cfg, gpu)
             if exe is None:
@@ -518,7 +526,8 @@ class Llm:
         rss = procman.rss_bytes(self._proc) if self._proc is not None and running else None
         return {"label": "同梱 LLM", "state": state, "external": self._external, "port": self.port, "in_use": self._users,
                 "rss_mib": round(rss / 1048576) if rss else None, "vram_mib": None, "can_stop": bool(self._proc is not None and not self._external),
-                "error": self._error, "download": dict(self._download) if self._download else None}
+                "error": self._error, "download": dict(self._download) if self._download else None,
+                "storage": storage.simple_state("llm", self.cfg)}       # 外付けに置いたとき(内蔵なら null)
 
     async def release_before_gpu(self) -> bool:
         """GPU エンジンを載せる直前に呼ぶ。GPU を使っている子プロセスが居れば止めて VRAM を返す(次の chat で、CPU 専用の子として起こし直す)。

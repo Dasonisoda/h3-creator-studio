@@ -305,5 +305,10 @@ async def cancel(job: Job, ctx: Ctx) -> None:
         await _send_interrupt(job, c)
 
 
-HANDLER = Handler(component=COMPONENT, normalize=normalize, run=run, cancel=cancel)
+def needs(job: Job, ctx: Ctx) -> str:
+    """要る重みの組(外付けの作業場に写すもの。studio/storage.py): 参照モード(Ref2VA / Ref2I)は参照モード用、それ以外は本体。"""
+    return "ref" if job.kind.split(".", 1)[1] in REF_MODES else "base"
+
+
+HANDLER = Handler(component=COMPONENT, normalize=normalize, run=run, cancel=cancel, needs=needs)
 HANDLERS = {f"h3.{m}": HANDLER for m in ENDPOINTS}

@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import angles, editclip, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import storage as storage_mod
 from .components import ComponentNotInstalled, all_specs
 from . import __version__
 from .config import REPO_ROOT, settings
@@ -69,6 +70,12 @@ UPLOAD_KINDS = {"image": "image", "video": "video", "audio": "audio"}   # MIME �
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.sched = sched = Scheduler()
+    # 外付け SSD に置いた重み(studio/storage.py)。管理役の起動時に、つながっているかを確かめて知らせる(取り直しは自動ではしない)
+    app.state.storage = getattr(sched, "storage", None) or storage_mod.Storage(settings)
+    if storage_mod.mode(settings) == "external":
+        ok = app.state.storage.connected(refresh=True)
+        (logging.getLogger("studio.main").info if ok else logging.getLogger("studio.main").warning)(
+            "外付けの重みの倉庫: %s(%s)", storage_mod.external_root(settings), "つながっています" if ok else "つながっていません")
     # RAM の少ない PC では、切り替えで降ろしたエンジンのプロセスも止める([gpu] stop_on_switch。auto は free_cpu_engines と同じく 32GiB 未満)
     sched.stop_on_switch = should_free_cpu(settings.stop_on_switch, total_ram_bytes())
     if sched.stop_on_switch:
@@ -101,6 +108,7 @@ async def lifespan(app: FastAPI):
     runner.start()
     await sched.adopt_running()
     yield
+    app.state.storage.stop()                     # 外付けから写している途中なら止める(作りかけは消す)
     for inst in list(app.state.installers.values()):
         await asyncio.to_thread(inst.stop)       # 導入の途中なら、子プロセスごと止める
     await runner.stop()
@@ -482,8 +490,8 @@ def _mv_public(view: Optional[dict]) -> Optional[dict]:
     return {**view, "output": _public(view["output"]) if view.get("output") else None} if view else view
 
 
-def _installer(target: str = mvinstall.MVTOOLS, extra_args=()) -> mvinstall.ToolsInstaller:
-    """target の導入役(無ければ作る)。mvtools は前からの app.state.mvinstall を使う(テストが差し替える)。"""
+def _installer(target: str = mvinstall.MVTOOLS, extra_args=(), **kw) -> mvinstall.ToolsInstaller:
+    """target の導入役(無ければ作る。kw は ToolsInstaller に渡す)。mvtools は前からの app.state.mvinstall を使う(テストが差し替える)。"""
     installers = getattr(app.state, "installers", None)
     if not isinstance(installers, dict):
         installers = app.state.installers = {}
@@ -495,7 +503,7 @@ def _installer(target: str = mvinstall.MVTOOLS, extra_args=()) -> mvinstall.Tool
         return inst
     inst = installers.get(target)
     if inst is None:
-        inst = installers[target] = mvinstall.ToolsInstaller(target, extra_args)
+        inst = installers[target] = mvinstall.ToolsInstaller(target, extra_args, **kw)
     return inst
 
 
@@ -510,8 +518,7 @@ def api_mv_tools():
 def _ref_cache_view() -> dict:
     """{needed: この PC で要るか, ready: あるか, hint: 要るのに無いときの案内(作るコマンドつき)か null}。画面はフォームの上に hint を出す。"""
     st = h3cache.ref_cache_state()
-    hint = h3cache.missing_message(st["command"]) if st["needed"] and not st["ready"] else None
-    return {"needed": st["needed"], "ready": st["ready"], "hint": hint}
+    return {"needed": st["needed"], "ready": st["ready"], "hint": h3cache.ref_cache_hint(st)}
 
 
 @app.get("/api/image/cache")
@@ -604,6 +611,116 @@ def _mv_tools_check() -> dict:
     if hint is None and shutil.which("ffmpeg") is None:
         hint = "ffmpeg が見つかりません(PATH に入れてください)"
     return {"available": hint is None, "hint": hint, "installable": installable}
+
+
+# ---- 外付け SSD に置いた重み(studio/storage.py、docs/STORAGE.md) ----
+
+def _storage() -> storage_mod.Storage:
+    st = getattr(app.state, "storage", None)
+    if st is None:
+        st = app.state.storage = getattr(getattr(app.state, "sched", None), "storage", None) or storage_mod.Storage(settings)
+    return st
+
+
+def _relocal_target(component: str) -> str:
+    return mvinstall.STORAGE_PREFIX + component
+
+
+def _relocal_installers() -> dict:
+    """{エンジン: 導入役}(作ったことのあるものだけ)。"""
+    installers = getattr(app.state, "installers", None) or {}
+    return {c: installers[_relocal_target(c)] for c in storage_mod.COMPONENTS if _relocal_target(c) in installers}
+
+
+def _after_relocalize(component: str, rc: int) -> None:
+    """「ローカルに入れ直す」の setup が終わったとき(導入役のスレッドから)。成功なら setup が書いた studio.local.toml の [storage] と
+    エンジンの env を読み直し、置き場所が内蔵になったエンジンを、次に使うときに内蔵から起動できるようにする。"""
+    if rc != 0:
+        return
+    fresh = storage_mod.reload(settings)
+    st, sched = _storage(), getattr(app.state, "sched", None)
+    st.decisions.pop(component, None)
+    st.current.pop(component, None)
+    if component in settings.components:
+        settings.components[component]["env"] = dict(fresh.components.get(component, {}).get("env", {}))
+    comp = getattr(sched, "comps", {}).get(component) if sched is not None else None
+    if comp is not None:
+        comp.spec.extra_env = storage_mod.explicit_env(component, settings)
+        clear = getattr(sched, "clear_error", None)
+        if clear is not None:
+            clear(component)
+    logging.getLogger("studio.main").info("%s の重みを内蔵に入れ直しました", storage_mod.LABELS.get(component, component))
+
+
+def _storage_view() -> dict:
+    """GET /api/storage の形(docs/STORAGE.md の「API」)。relocalizing・progress_text・error は「ローカルに入れ直す」の導入役の様子。"""
+    sched = getattr(app.state, "sched", None)
+    view = _storage().status(loaded=sched.storage_loaded() if hasattr(sched, "storage_loaded") else ())
+    insts = _relocal_installers()
+    running = next((c for c, inst in insts.items() if inst.installing), None)
+    last = getattr(app.state, "storage_last", None)
+    if running:
+        view["relocalizing"], view["progress_text"] = running, insts[running].progress_text
+    if last in insts and insts[last].error and not running:
+        view["error"] = insts[last].error
+    return view
+
+
+@app.get("/api/storage")
+def api_storage():
+    """外付けの倉庫と作業場の様子: 置き場所の方式・つながっているか・作業場の上限と使っている量・写してあるもの・外れていて使えないエンジン・
+    「ローカルに入れ直す」の進み具合。"""
+    return _storage_view()
+
+
+@app.post("/api/storage/check")
+def api_storage_check():
+    """目印を読み直す(つなぎ直した後の「もう一度確かめる」)。つながっていれば、外れていたために失敗にしたエンジンの欄の失敗を消す。"""
+    if _storage().connected(refresh=True):
+        sched = getattr(app.state, "sched", None)
+        missing = str(storage_mod.missing_job_message(settings))
+        for name, c in (getattr(sched, "comps", None) or {}).items():
+            if c.last_error == missing and getattr(sched, "clear_error", None) is not None:
+                sched.clear_error(name)
+    return _storage_view()
+
+
+class RelocalizeIn(BaseModel):
+    component: str = ""            # h3 / h3image / ace / llm
+    confirm: bool = False          # 画面の確認(「<エンジン> の重み 約 ○○GB を内蔵に取り直します。よろしいですか?」)に答えたか
+
+
+@app.post("/api/storage/relocalize", status_code=202)
+def api_storage_relocalize(body: RelocalizeIn):
+    """外付けに置いたエンジンの重みを内蔵に取り直す(setup.py --only <エンジン> --storage local --yes を裏で動かす。MV の道具の導入と同じ仕組み)。
+    終わると setup がそのエンジンの placement を内蔵にする。confirm が無ければ 400、どれかを入れ直している最中・エンジンが動いていれば 409。"""
+    comp = body.component.strip().lower()
+    if comp not in storage_mod.COMPONENTS:
+        raise HTTPException(400, f"エンジンの名前が不明です: {comp}(h3 / h3image / ace / llm のいずれか)")
+    label = storage_mod.LABELS[comp]
+    if not body.confirm:
+        raise HTTPException(400, "内蔵に取り直すには確認(confirm)が必要です")
+    for c, inst in _relocal_installers().items():
+        if inst.installing:
+            raise HTTPException(409, mvinstall.BUSY_TEMPLATE.format(inst.label))
+    if not storage_mod.is_external(comp, settings):
+        raise HTTPException(400, f"{label} の重みはもう内蔵に置いています")
+    sched = getattr(app.state, "sched", None)
+    c = (getattr(sched, "comps", None) or {}).get(comp)
+    llm = getattr(app.state, "llm", None)
+    if (c is not None and c.proc is not None and c.state in ("starting", "ready", "unloaded")) or \
+            (comp == "llm" and llm is not None and llm.running()):
+        raise HTTPException(409, f"{label} が動いています。止めてから入れ直してください")
+    inst = _installer(_relocal_target(comp), ("--storage", "local", "--yes"), only=comp, models=True,
+                      on_done=lambda rc, comp=comp: _after_relocalize(comp, rc))
+    try:
+        inst.start()
+    except mvinstall.InstallBusy as e:
+        raise HTTPException(409, str(e))
+    except OSError as e:
+        raise HTTPException(500, inst.error or str(e))
+    app.state.storage_last = comp
+    return _storage_view()
 
 
 class DescribeImageIn(BaseModel):

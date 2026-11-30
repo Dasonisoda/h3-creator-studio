@@ -7,6 +7,8 @@ target ごとに 1 つ(同時に 1 つだけ)。管理役を止めるときは�
   upscale-realesrgan : Real-ESRGAN ncnn-vulkan(編集タブの拡大)
   upscale-rtxvsr     : RTX Video Super Resolution の venv(nvidia-vfx。--accept-nvidia-license を足す)
   upscale-seedvr2    : SeedVR2 の本体・venv・モデル(約 7GB。モデルは道具の一部なので --no-models でも取得する)
+  storage-<エンジン> : 外付けに置いたエンジンの重みを内蔵に取り直す(画面の「ローカルに入れ直す」。setup.py --only <エンジン> --storage local。
+                       モデルを取るので --no-models は付けない。studio/storage.py)
 """
 import logging
 import os
@@ -41,7 +43,15 @@ class InstallBusy(Exception):
     pass
 
 
+STORAGE_PREFIX = "storage-"
+STORAGE_LABEL = "{}の重み"          # 「MiniMax-H3(動画・静止画)の重みを入れている最中です」
+
+
 def label_of(target: str) -> str:
+    if target.startswith(STORAGE_PREFIX):
+        from .storage import LABELS as STORAGE_LABELS
+        name = target[len(STORAGE_PREFIX):]
+        return STORAGE_LABEL.format(STORAGE_LABELS.get(name, name))
     return LABELS.get(target, target)
 
 
@@ -49,9 +59,10 @@ def log_path_of(target: str) -> Path:
     return REPO_ROOT / "logs" / f"{target}-install.log"
 
 
-def command_for(target: str, extra_args=()) -> list:
-    """setup と同じ導入を、管理役の Python で動かすコマンド(モデル・重みは取得しない。Demucs の重みは最初に分離するときに取得する)。"""
-    return [sys.executable, str(SETUP_PY), "--only", target, "--no-models", *map(str, extra_args)]
+def command_for(target: str, extra_args=(), only: str = None, models: bool = False) -> list:
+    """setup と同じ導入を、管理役の Python で動かすコマンド。既定はモデル・重みを取得しない(Demucs の重みは最初に分離するときに取得する)。
+    only は --only に書く名前(既定は target)。models なら --no-models を付けない(重みを取り直す storage-<エンジン>)。"""
+    return [sys.executable, str(SETUP_PY), "--only", only or target, *([] if models else ["--no-models"]), *map(str, extra_args)]
 
 
 def command() -> list:
@@ -62,8 +73,11 @@ def command() -> list:
 class ToolsInstaller:
     """1 つの target の導入を裏で動かし、進み具合(最後の出力の行)と失敗を覚えておく。同時に 1 つだけ。"""
 
-    def __init__(self, target: str = MVTOOLS, extra_args=(), popen=subprocess.Popen, log_path: Path = None):
+    def __init__(self, target: str = MVTOOLS, extra_args=(), popen=subprocess.Popen, log_path: Path = None,
+                 only: str = None, models: bool = False, on_done=None):
         self.target, self.extra_args = target, tuple(extra_args)
+        self.only, self.models = only, models
+        self.on_done = on_done            # 終わったときに on_done(終了コード) を呼ぶ(導入の後に設定を読み直す、など)
         self.label = label_of(target)
         self._popen, self.log_path = popen, Path(log_path) if log_path is not None else log_path_of(target)
         self._lock = threading.Lock()
@@ -77,7 +91,7 @@ class ToolsInstaller:
         return self.proc is not None
 
     def command(self) -> list:
-        return command_for(self.target, self.extra_args)
+        return command_for(self.target, self.extra_args, self.only, self.models)
 
     def status(self) -> dict:
         out = {"installing": self.installing}
@@ -129,6 +143,12 @@ class ToolsInstaller:
         with self._lock:
             if rc != 0 and not self.error:
                 self.error = FAILED_TEMPLATE.format(self.label, rc, self.target)
+        if self.on_done is not None:      # 終わったと見える(installing が False になる)前に済ませる(画面はそれを終わりの合図にする)
+            try:
+                self.on_done(rc)
+            except Exception:  # noqa: BLE001  後始末の失敗で、導入の結果を変えない
+                log.exception("導入の後始末に失敗")
+        with self._lock:
             self.proc = None
         log.info("%sの導入が終わりました(終了コード %s)", self.label, rc)
 

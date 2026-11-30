@@ -6,9 +6,12 @@ share: 総 VRAM に余裕があるとき、複数のエンジンを常駐させ�
        仕事中のエンジンが空くまで待つ(エンジンの利用枠は、起動時に環境変数でエンジンへ渡す)。
 GPU の押さえ(gpu_holds): エンジンではない GPU の仕事(AI 拡大の道具。studio/upscale.py の gpu_session)が走る間、GPU のエンジンに新しい仕事を載せない。
        押さえている間は plan() が待ちを返す(割り当て済みの仕事は、そのまま終わらせる)。vacate_gpu は、仕事中でないエンジンを GPU から降ろす。
+外付けの重み(storage): 外付け SSD に置いたエンジンは、載せる前(_bring_up と、載っているエンジンの仕事の前)に studio/storage.py の prepare を通す。
+       外付けが外れていれば断り(SwitchError)、毎回読む重みを作業場へ写す構成なら、仕事に要る組(Operation の needs。H3 は本体か参照モード用)を写す。
 """
 import asyncio
 import logging
+import os
 import re
 import time
 import uuid
@@ -17,7 +20,7 @@ from typing import Optional
 
 import httpx
 
-from . import h3imgcache, procman
+from . import h3imgcache, procman, storage as storage_mod
 from .components import ComponentNotInstalled, all_specs, default_budget_gb
 
 log = logging.getLogger("studio.scheduler")
@@ -99,11 +102,25 @@ class Operation:
         self.error: Optional[str] = None
         self.log_tail = ""
         self.wait_reason: Optional[str] = None      # GPU の空きを待っている間の理由(ジョブの表示に写す)
+        # 仕事に要る重みの組(外付けの作業場に写すもの。H3 は "base" / "ref"、H3-Image はステップ数)。JobRunner が ensure の前に入れる
+        self.needs = None
         self.started = time.time()
 
     def add(self, msg: str) -> None:
         self.steps.append({"t": round(time.time() - self.started, 1), "msg": msg})
         log.info("[%s %s] %s", self.kind, self.name, msg)
+
+    def progress(self, msg: str) -> None:
+        """進み具合の文(外付けから写している量など)。直前の段も進み具合なら置き換える(1 秒おきの文で段が埋まらないように)。"""
+        step = {"t": round(time.time() - self.started, 1), "msg": msg, "progress": True}
+        if self.steps and self.steps[-1].get("progress"):
+            self.steps[-1] = step
+        else:
+            self.steps.append(step)
+
+    def report(self, msg: str, progress: bool = False) -> None:
+        """studio/storage.py が経過を書く口(別のスレッドから呼ばれる。list の追加・置き換えだけなので、そのまま書く)。"""
+        (self.progress if progress else self.add)(msg)
 
     def to_dict(self) -> dict:
         return {"id": self.id, "kind": self.kind, "name": self.name, "steps": self.steps,
@@ -120,6 +137,8 @@ class Component:
         self.budget_mib: Optional[int] = None    # share で起動したときの利用枠。止めるまで変えない(エンジンは起動時の利用枠のまま動く)
         self.since = time.time()
         self.died_at: Optional[float] = None     # 自分で起動したプロセスが、止めていないのに終わっていたのを見つけた時刻(ジョブの失敗の理由とやり直しに使う)
+        self.storage_streaming: Optional[bool] = None   # 外付けに置いたエンジンを、毎回読む重みを作業場から流す構成で起動したか(起動したときに決まる)
+        self.storage_needs: set = set()                 # 外付けに置いたエンジンが、起動(reload)してから読んだ仕事の組(storage.needs_key)
 
 
 @dataclass
@@ -139,9 +158,15 @@ class Plan:
     reason: str = ""                             # wait / refuse のときの、利用者向けの文
 
 
+_AUTO = object()
+
+
 class Scheduler:
-    def __init__(self, specs: dict = None, monitor=None, poll_s: float = 1.0, mode: str = "exclusive", total_mib: int = None):
+    def __init__(self, specs: dict = None, monitor=None, poll_s: float = 1.0, mode: str = "exclusive", total_mib: int = None,
+                 storage=_AUTO):
         self.comps = {n: Component(s) for n, s in (specs if specs is not None else all_specs()).items()}
+        # 外付けの重み(studio/storage.py の Storage)。既定は、設定のエンジン(specs を渡さない本番)なら設定の [storage]、テストの specs なら無し
+        self.storage = (storage_mod.Storage() if specs is None else None) if storage is _AUTO else storage
         self.monitor = monitor
         self.poll_s = poll_s
         self.mode = mode                         # exclusive: GPU の常駐は 1 エンジン / share: 利用枠が収まるかぎり複数(configure_gpu で決める)
@@ -176,6 +201,8 @@ class Scheduler:
         gpu = self.monitor.snapshot().get("gpu") if self.monitor else None
         self.total_mib = gpu["total_mib"] if gpu else None
         self.mode = resolve_gpu_mode(setting, self.total_mib)
+        if self.storage is not None:
+            self.storage.mode = self.mode            # share は複数のエンジンの組が同時に要る(作業場の上限の自動の計算)
         if setting == "share" and self.mode != "share":
             log.warning("[gpu] mode = share ですが、総 VRAM が分からないので exclusive で動かします")
         log.info("GPU の使い方: %s(設定 %s、総 VRAM %s MiB)", self.mode, setting, self.total_mib)
@@ -234,7 +261,9 @@ class Scheduler:
                       "gpu_resident": r is not None, "budget_mib": r.budget_mib if r else None, "busy": n in self._busy,
                       "uses_gpu": c.spec.uses_gpu,
                       "can_unload": c.spec.can_unload, "rss_mib": int(rss / 1048576) if rss else None,
-                      "since": c.since, "error": c.last_error}
+                      "since": c.since, "error": c.last_error,
+                      "storage": (self.storage.component_state(n, loaded=n in self.storage_loaded())
+                                  if self.storage is not None else None)}    # 外付けの重み(内蔵なら null)
         return out
 
     def resident_status(self) -> list:
@@ -382,6 +411,7 @@ class Scheduler:
             self._check_alive(c)
             if c.spec.uses_gpu:
                 if self.gpu_resident == name and c.state == "ready":
+                    await self._storage_for_ready(c, op)
                     op.add("準備完了")
                     return
                 self._note_baseline(name)
@@ -410,6 +440,7 @@ class Scheduler:
             if self._ready_resident(c):          # 載っていれば何も要らない(別のエンジンを載せている最中でも待たない)
                 self._touch(name)
                 op.wait_reason = None
+                await self._storage_for_ready(c, op)
                 op.add("準備完了")
                 return
             async with self._gpu_lock:           # 判定から載せ終わりまで 1 つずつ(判定が別の載せ替えとすれ違わないように)
@@ -417,6 +448,7 @@ class Scheduler:
                 if self._ready_resident(c):
                     self._touch(name)
                     op.wait_reason = None
+                    await self._storage_for_ready(c, op)
                     op.add("準備完了")
                     return
                 self._note_baseline(name)
@@ -622,6 +654,12 @@ class Scheduler:
 
     # ---- 内部 ----
 
+    def clear_error(self, name: str) -> None:
+        """止まっているエンジンの失敗の印を消す(外付けをつなぎ直した・内蔵に入れ直した後。次に使うときは普通に起動する)。"""
+        c = self.comps.get(name)
+        if c is not None and c.state == "error" and c.proc is None:
+            self._set(c, "stopped")
+
     def check_alive(self, name: str) -> None:
         """エンジン name(自分で起動したもの)が落ちていたら stopped に戻す。ensure を通らない使い方(TTS が「ready なら ensure を飛ばす」)の前に呼ぶ。"""
         c = self.comps.get(name)
@@ -765,6 +803,8 @@ class Scheduler:
         """c を ready にする(起動 / reload / 取り込み)。"""
         spec = c.spec
         if c.state == "unloaded" and procman.is_alive(c.proc):
+            await self._storage_prepare(c, op, streaming=c.storage_streaming, engine_alive=True)   # 起動したときの構成のまま
+            self._storage_note(c, op, reset=True)
             op.add(f"{spec.label} を GPU に戻しています(モデルの読み込みに数分かかります)")
             code = await http_post(spec.base_url + spec.reload_path, timeout=spec.startup_timeout_s)
             if code == 409:
@@ -782,8 +822,10 @@ class Scheduler:
                 if self.mode == "share" and spec.uses_gpu:      # share: 利用枠を環境変数でエンジンへ渡す(エンジンはその範囲に収まるよう自分で選ぶ)
                     c.budget_mib = self._budget_of(c)
                     budget_env, note = spec.budget_env(c.budget_mib), f"VRAM の利用枠 {c.budget_mib / 1024:.1f}GiB。"
+                # 外付けに置いたエンジン: 外付けを確かめ、要るなら作業場へ写してから、置き場所の環境変数を足して起動する
+                env = {**(await self._storage_start(c, op, budget_env)), **budget_env}
                 try:
-                    c.proc, c.external = (procman.start(spec, extra_env=budget_env) if budget_env else procman.start(spec)), False
+                    c.proc, c.external = (procman.start(spec, extra_env=env) if env else procman.start(spec)), False
                 except ComponentNotInstalled as e:
                     self._set(c, "error", e.hint)
                     raise SwitchError(e.hint)
@@ -799,6 +841,73 @@ class Scheduler:
                 r.budget_mib, r.last_used = self._budget_of(c), time.time()
             else:
                 self.gpu_resident = spec.name
+
+    # ---- 外付けの重み(studio/storage.py) ----
+
+    def storage_loaded(self) -> set:
+        """いま載っている(ready の)エンジン。外付けが外れていても、止めるまではそのまま使える(起動・GPU に戻すのは断る)。"""
+        return {n for n, c in self.comps.items() if c.state == "ready" and c.proc is not None}
+
+    def _storage_protect(self, name: str) -> set:
+        """作業場から消してはいけない組: いま載っている・仕事中・起動中の、ほかのエンジンが使っている組。"""
+        st, out = self.storage, set()
+        for n, other in self.comps.items():
+            if n == name:
+                continue
+            if n in self.residents or self._busy.get(n) or (other.state in ("starting", "ready") and other.proc is not None):
+                out |= set(st.current.get(n) or ())
+        return out
+
+    async def _storage_prepare(self, c: Component, op: Operation, streaming=None, engine_alive: bool = False,
+                               env: dict = None, ready: bool = False) -> Optional[bool]:
+        """外付けに置いたエンジンなら、外付けを確かめて、要る組を作業場へ写す(storage.prepare)。写す構成かを返す(内蔵・外部のエンジンは None)。
+        外付けが外れていれば SwitchError(ready = 載っているエンジンの次の仕事で、その組が写してあれば続ける)。"""
+        st, name = self.storage, c.spec.name
+        if st is None or c.external or not st.is_external(name):
+            return None
+        try:
+            return await st.prepare(name, op.report, needs=getattr(op, "needs", None), env=env, engine_alive=engine_alive,
+                                    protect=self._storage_protect(name), streaming=streaming, ready=ready)
+        except storage_mod.StorageMissing as e:
+            raise SwitchError(e.message)
+
+    def _storage_note(self, c: Component, op: Operation, reset: bool = False) -> None:
+        """エンジンがこの仕事の組を読んだ(読む)と覚える。reset は起動・reload(それまでの組は忘れる)。"""
+        st = self.storage
+        if st is None or not st.is_external(c.spec.name):
+            return
+        if reset:
+            c.storage_needs = set()
+        c.storage_needs.add(st.needs_key(c.spec.name, getattr(op, "needs", None)))
+
+    async def _storage_for_ready(self, c: Component, op: Operation) -> None:
+        """載っているエンジンの仕事の前: 写す構成で起動したエンジンなら、この仕事の組(H3 の本体 ⇔ 参照モード用の切り替えなど)を写す。
+        写さない構成でも、まだ読んでいない組(H3 は参照モード用の本体を最初の参照モードの仕事で読む)が要る仕事は、外付けが外れていれば断る
+        (エンジンの中で分かりにくく落ちないように)。読んだ組だけの仕事は、外付けが無くても動く。"""
+        st, name = self.storage, c.spec.name
+        if st is None or c.external or not st.is_external(name):
+            return
+        if c.storage_streaming:
+            await self._storage_prepare(c, op, streaming=True, engine_alive=True, ready=True)
+        elif st.needs_key(name, getattr(op, "needs", None)) not in c.storage_needs and not st.connected(refresh=True):
+            raise SwitchError(str(storage_mod.missing_job_message(st.cfg)))
+        self._storage_note(c, op)
+
+    async def _storage_start(self, c: Component, op: Operation, budget_env: dict) -> dict:
+        """起動の前: エンジンが受け取る環境で写す構成かを決め、外付けを確かめて写し、起動に足す環境変数を返す(内蔵のエンジンは {})。"""
+        st, spec = self.storage, c.spec
+        c.storage_streaming = None
+        if st is None or not st.is_external(spec.name):
+            return {}
+        env = {**os.environ, **spec.env(spec.dir, spec.port), **budget_env, **spec.extra_env}
+        try:
+            streaming = await self._storage_prepare(c, op, env=env)
+        except SwitchError as e:
+            self._set(c, "error", e.message)
+            raise
+        c.storage_streaming = bool(streaming)
+        self._storage_note(c, op, reset=True)
+        return spec.storage_env(bool(streaming))
 
     async def _wait_health(self, c: Component) -> None:
         spec = c.spec

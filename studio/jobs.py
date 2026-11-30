@@ -139,6 +139,9 @@ class Handler:
     gpu: bool = True                                                    # GPU を使う(LLM を止めてから ensure する)
     record: Optional[Callable[[dict], dict]] = None                     # 台帳(jobs 表)に残す params を作る。無ければ params そのまま
                                                                         # (編集のジョブは state の写しを持つので、指紋だけを残す。写しはメモリのジョブにだけ)
+    # この仕事に要る重みの組 (job, ctx) -> 値(外付けの作業場に写すもの。studio/storage.py)。H3 は "base" / "ref"、H3-Image はステップ数。
+    # 無ければ None(エンジンの既定の組)。ensure の Operation の needs に入れて scheduler に伝える
+    needs: Optional[Callable] = None
 
 
 COMPONENT_NAMES = {"h3": "動画(MiniMax-H3)", "h3image": "画像(MiniMax-H3-Image)", "ace": "音楽(ACE-Step)"}
@@ -385,7 +388,7 @@ class JobRunner:
             retried = False
             while True:
                 if handler.component:
-                    await self._prepare(job, handler.component)
+                    await self._prepare(job, handler.component, self._needs(job, handler))
                     if job.cancel_requested:
                         raise JobCancelled()
                 if self._reserved.pop(job.id, None):
@@ -510,9 +513,24 @@ class JobRunner:
                 log.exception("待機中の %s を止められません", name)
         return stopped
 
-    async def _prepare(self, job: Job, component: str) -> None:
-        """scheduler.ensure を走らせ、その経過(Operation の steps)をジョブの message に写す。"""
+    def _needs(self, job: Job, handler: Handler):
+        """この仕事に要る重みの組(handler.needs)。調べられなければ None(エンジンの既定の組。生成の前に分かる言葉で失敗する)。"""
+        if handler.needs is None:
+            return None
+        try:
+            return handler.needs(job, self.ctx)
+        except Exception:  # noqa: BLE001
+            log.exception("ジョブ %s の重みの組を調べられません", job.id)
+            return None
+
+    async def _prepare(self, job: Job, component: str, needs=None) -> None:
+        """scheduler.ensure を走らせ、その経過(Operation の steps)をジョブの message に写す。needs は要る重みの組(Operation に付けて渡す)。"""
         op = self.ctx.sched.new_operation("ensure", component)
+        if needs is not None:
+            try:
+                op.needs = needs
+            except AttributeError:
+                pass
         task = asyncio.create_task(self.ctx.sched.ensure(component, op))
 
         def sync() -> None:

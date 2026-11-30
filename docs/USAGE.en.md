@@ -14,6 +14,7 @@ A guide for people who have finished installing and want to start making images,
 - [Edit tab](#edit-tab)
 - [Samples and presets](#samples-and-presets)
 - [Engines and memory](#engines-and-memory)
+- [Keeping model weights on an external SSD](#keeping-model-weights-on-an-external-ssd)
 - [Troubleshooting](#troubleshooting)
 - [Appendix: files and API](#appendix-files-and-api)
 
@@ -84,6 +85,7 @@ The **Engines** (エンジン) heading above the tabs. Click it to open or close
 - Buttons: **Start** (起動) (start the process) / **Stop** (停止) / **Prepare** (準備) (load it onto the GPU so it's ready to use) / **Log** (ログ) (open that engine's output).
 - While swapping, the current step is shown under the row. On failure, "Failed: …" (失敗: …) and the end of the log are shown.
 - External engines and busy engines cannot be **stopped**.
+- When the model weights are on an external SSD, a line above the rows shows "Model weights: external … (work area …GB)" (重みの置き場所: 外付け …) with a connection badge. Rows of engines that can't be used because the external SSD is missing get **Check again** (もう一度確かめる) and **Reinstall locally** (ローカルに入れ直す) (see "[Keeping model weights on an external SSD](#keeping-model-weights-on-an-external-ssd)").
 
 Normally you don't need to touch this. When you press generate, the supervisor starts and swaps in whatever engines are needed.
 
@@ -874,6 +876,110 @@ When VRAM overflows, Windows starts using CPU memory in place of GPU memory. It 
 - **Save disk space with `--no-ref`**: adding it to setup skips the reference-mode cache (about 32GB). It doesn't reduce VRAM. In exchange, on Windows and on PCs with less than 48GB of RAM, Ref2VA, Ref2I, and Vocal Lock become unavailable, and so do music videos and short videos that use reference images. For people who don't use references.
 - **CPU memory**: 32GB is assumed. With 16GB, video preparation and the LLM are tight. Close other apps.
 
+## Keeping model weights on an external SSD
+
+For PCs with a small internal SSD (laptops and the like), the model weights (100–200GB in total) can live on an external SSD. The design is described in [docs/STORAGE.md](STORAGE.md) (Japanese).
+
+### How it works: a warehouse (external) and a work area (internal)
+
+- The external SSD is the **warehouse**. All downloads and cache building go there.
+- Part of the internal SSD is the **work area**. When an engine is needed (switching tabs, before a generation), **only the weights read on every generation** are copied from the warehouse and read from there. Weights read only once at startup are read straight from the external SSD.
+- Copies in the work area are kept, so however often you switch, each is copied only the first time. When the limit is exceeded, the least recently used copies are removed (never those used by the loaded engine or an engine that is working).
+- If the internal SSD is short on free space, nothing is copied and the weights are read straight from the external SSD (with a notice that it will be slow).
+
+### When it is fast and when it is slow
+
+Reading from the external SSD on every step makes generation (denoising) wait for the disk. Measured example (2026-11-29, development PC):
+
+| Disk | Read speed |
+|---|---|
+| External (NVMe enclosure on USB 10Gbps), freshly written data | about 0.9 GB/s |
+| The same external SSD, old data left unpowered for a long time | about 0.1 GB/s |
+| Internal NVMe (PCIe 4.0) | 5.8 GB/s |
+
+So only the configurations that read weights from disk on every generation are copied to the work area.
+
+| Engine and configuration | How it reads | On an external SSD |
+|---|---|---|
+| MiniMax-H3: the low-VRAM tier (32GB-class VRAM or less) with under 48GB of RAM, or on Windows | Streams the main model (or the reference-mode model), the VAE decoder, and the projection TE from disk on every generation | Copied to the work area. Only the first copy takes time (about 35 seconds for 32GB); after that it is as fast as the internal SSD |
+| MiniMax-H3-Image: the tiers that stream the TE and main model, with under 48GB of RAM | Likewise streams on every generation | The cache for the step count in use and the TE are copied to the work area |
+| ACE-Step, the bundled LLM, and H3 / H3-Image on PCs with plenty of RAM | Read once at startup | Read straight from the external SSD. Only startup and swapping get a little slower |
+
+While copying, the engine's row and the progress line show how far it has got (for example 外付けから内蔵へ写しています 12/32GB(残り 約 25 秒): copying from external to internal, 12 of 32GB, about 25 seconds left). If reads drop below 300MB/s, it adds that the external SSD has become slow to read and that `setup --refresh-storage` fixes it.
+
+### Setting it up
+
+Connect the external SSD and run setup with the folder to use (with the studio stopped).
+
+```bash
+./setup.sh --storage /media/<user>/ssd/yuzu-models      # Linux
+.\setup.bat --storage D:\yuzu-models                    # Windows
+```
+
+What setup checks:
+
+- That the folder is writable.
+- The file system. exFAT gets a warning (NTFS or ext4 is recommended).
+- Free space, compared with the total of the engines being installed.
+- Speed: it writes and reads 1GB, and warns if reads are below 300MB/s.
+
+It then places a marker file (`.yuzu-storage`) and writes `[storage]` into `studio.local.toml`. The weights of **the engines installed in that run** go to the external SSD (you can combine it with `--only`).
+
+- Weights already on the internal SSD are not moved. Whatever you install or reinstall after `--storage` goes to the external SSD.
+- `--storage local` makes later installs go to the internal SSD again.
+
+### Settings ([storage])
+
+setup writes these into `studio.local.toml`. Restart the supervisor after changing them.
+
+```toml
+[storage]
+external_dir = "/media/user/ssd/yuzu-models"   # the warehouse; empty = no external SSD (as before)
+hot_dir = ""                                    # the work area; empty = <studio folder>/components/.hot
+hot_limit_gb = "auto"                           # work area limit (GB)
+stage = "auto"                                  # auto / always / never
+```
+
+| Setting | Meaning |
+|---|---|
+| `external_dir` | The warehouse (external) folder. Empty = the external SSD is not used |
+| `hot_dir` | The work area (internal) folder. Empty = `components/.hot` |
+| `hot_limit_gb` | Work area limit (GB). `auto` = the largest combination this PC needs at once + 10% (at least 20GB). For H3: main model (or reference-mode model) 32GB + VAE decoder 4.6GB + projection TE 2.9GB ≈ 40GB, so about 44GB |
+| `stage` | `auto` (copy only for configurations that read weights on every generation) / `always` (always copy) / `never` (never copy; read from the external SSD) |
+| `[storage.placement]` | Where each engine lives (`h3 = "external"`, etc.). Written by setup when it installs an engine. Engines not listed are internal |
+
+H3 uses a different main model for normal videos (T2VA, FL2VA, etc.) than for music video and short video scenes and the Video tab's reference modes (Ref2VA, etc.): `transformer_int8` and `transformer_ref_int8`, 32GB each. With the `auto` limit only one of them stays, so switching back and forth re-copies 32GB each time (about 35 seconds). If you switch a lot, `hot_limit_gb = 80` keeps both.
+
+### What the engine panel shows
+
+- While the external SSD is in use, the top of the engine panel shows "**Model weights: external <folder> (work area 37/44GB)**" (重みの置き場所: 外付け …) and a **Connected** (つながっています) / **Not connected** (つながっていません) badge. Hover over the text to see the list of copies in the work area.
+- If engines can't be used because the external SSD is missing, the heading also shows "The external SSD is not connected (engines unavailable: …)" (外付けの SSD がつながっていません(使えないエンジン: …)), and the panel opens.
+
+### When the external SSD is unplugged
+
+- **An engine that is loaded right now** keeps working until it is stopped (it generates from the copies in the work area; a job that needs a set that was not copied — for example a music video on an H3 that was making normal videos — is refused).
+- A stopped engine is not loaded, even with copies in the work area (engines also read small files — the VAE, configs — from the external SSD every time they start). Their row shows "The external SSD (<folder>) is not connected" (外付けの SSD(…)がつながっていません), and generations that use them fail with the same message. Buttons on the row:
+  - **Check again** (もう一度確かめる): press after reconnecting the external SSD.
+  - **Reinstall locally** (ローカルに入れ直す): first asks "Download the <engine> weights (about NN GB) again onto the internal SSD? This can take a long time depending on your connection.", then downloads that engine's weights to the internal SSD (runs `setup --only <engine> --storage local` in the background; progress shows on the row). When it finishes, that engine uses the internal SSD.
+- **Nothing is re-downloaded automatically**, so unplugging the SSD for a moment never starts a download of tens to a hundred GB.
+
+### If old data has become slow
+
+An SSD left unpowered for a long time reads old data slowly (error correction retries more; about 0.9 → 0.1 GB/s in the example above). Rewriting the data fixes it. With the studio stopped:
+
+```bash
+./setup.sh --refresh-storage        # Linux
+.\setup.bat --refresh-storage       # Windows
+```
+
+This rewrites the weights in the warehouse, copying each file to a temporary name and then replacing the original.
+
+### Not covered (for now)
+
+- Moving weights already on the internal SSD to the warehouse. To move them, reinstall the engine after `--storage`.
+- Putting Python environments (venvs), the upscaling tools, the Music Video tools, or AivisSpeech on the external SSD (they are small, or tied to their Python environment and easy to break if moved, so they stay internal).
+- More than one warehouse, or network drives.
+
 ## Troubleshooting
 
 ### Common issues
@@ -884,6 +990,8 @@ When VRAM overflows, Windows starts using CPU memory in place of GPU memory. It 
 - **Image generation fails with "The image engine (MiniMax-H3-Image) has not finished preparing its models"**: stop the studio, then run `.\setup.bat --only h3image` to the end (preparing the text encoder downloads about 67GB; the Image tab shows the same note).
 - **The first image takes over an hour / downloads keep going** (RAM fills up repeatedly): MiniMax-H3-Image's main-model cache (per step count, about 11GB) is missing, so the first generation fetches the bf16 model (about 62GB) one shard at a time and quantizes it (earlier setup did not build it). If you wait, it is fast afterwards. To build it ahead, stop the studio and run in PowerShell `cd <h3image folder>; .\.venv\Scripts\python.exe scripts\prepare_models.py --build-cache 6` (uses the GPU). `.\setup.bat --only h3image` also checks and builds it.
 - **"The Python environment of ... is incomplete (module uvicorn is missing)"**: that engine's virtual environment was only partly installed (its log has `No module named ...`). Stop the studio, then run `.\setup.bat --only <name>` (Linux: `./setup.sh --only <name>`). The name (h3 / h3image / ace, etc.) is in the message.
+- **"The external SSD (…) is not connected" appears** (外付けの SSD(…)がつながっていません): the external SSD holding the weights is unplugged. Reconnect it and press **Check again** (もう一度確かめる) on that engine's row in the engine panel. To carry on without it, use **Reinstall locally** (ローカルに入れ直す), which downloads the weights to the internal SSD again (it asks first). An engine that is loaded right now keeps working until it is stopped. See "[Keeping model weights on an external SSD](#keeping-model-weights-on-an-external-ssd)".
+- **Reading weights from the external SSD is slow** (a notice says the external SSD has become slow to read): old data on an SSD left unpowered for a long time reads slowly. Stop the studio and rewrite it with `setup --refresh-storage` (Windows: `.\setup.bat --refresh-storage`).
 - **An engine shows "Error"**: open **Log** on that engine's row in the engine panel. The same content is in `logs\<name>.log` (`logs/h3.log`, etc.). If a model or environment is missing, run setup again.
 - **A port is in use**: another app is using one of 8700 (supervisor), 8701 (bundled LLM), 8611 (video), 8633 (image), 8001 (music), or 10101 (text-to-speech). Stop that app, or change the port in `studio.local.toml`.
 - **"Cannot connect to the supervisor" appears**: check that the `run.bat` (`run.sh`) window hasn't frozen. In the Windows console, clicking inside the window pauses its output (QuickEdit mode). Press Enter to resume.
@@ -969,6 +1077,7 @@ Deleting files directly makes them go out of sync with the gallery. Use the on-s
 | `tools_dir` in `[upscale]` | Where the upscaling tools (Real-ESRGAN, RTX Video Super Resolution, SeedVR2) are installed. Default `components/upscale` |
 | `max_edge` in `[upscale]` | Upper limit of the long edge after upscaling (px). Default 3840 |
 | `rtxvsr_quality` in `[upscale]` | Quality level of RTX Video Super Resolution. Default `ULTRA` |
+| `external_dir` / `hot_dir` / `hot_limit_gb` / `stage` in `[storage]` | The warehouse, work area, work area limit, and copy policy when the weights are on an external SSD (see "[Keeping model weights on an external SSD](#keeping-model-weights-on-an-external-ssd)"). Written by setup's `--storage` |
 
 ### Main API (for scripting)
 
@@ -993,6 +1102,8 @@ The supervisor exposes a JSON API at `http://127.0.0.1:8700`, which the UI also 
 | `/api/edit/...` | Edit projects (state, undo, redo, preview, export, frame) |
 | `GET /api/presets?tab=` ・ `POST /api/presets/import` ・ `GET /api/presets/export?tab=` | Presets |
 | `GET /api/samples?tab=` ・ `POST /api/samples/{id}/load` | Samples |
+| `GET /api/storage` ・ `POST /api/storage/check` | State of the weight storage (external SSD); re-check the connection |
+| `POST /api/storage/relocalize` | Download an engine's weights to the internal SSD again (`{"component": "h3", "confirm": true}`) |
 
 `kind` is one of `h3image.t2i` / `h3image.edit` / `h3.t2va` / `h3.fl2va` / `h3.ref2va` / `h3.t2i` / `h3.ref2i` / `ace.simple` / `ace.omakase`. Music video, short video, and edit jobs can't be submitted through `/api/jobs` (use their own APIs).
 

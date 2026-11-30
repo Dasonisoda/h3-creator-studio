@@ -905,6 +905,28 @@ const I18N_EN = {
   "拡大中: {name} {msg}": "Upscaling: {name} {msg}",
   "拡大を始められませんでした: {error}": "Could not start upscaling: {error}",
   "拡大の元: {name}": "Upscaled from: {name}",
+  // 重みの置き場所(外付け SSD の倉庫と内蔵の作業場。web/storage.js・app.js。docs/STORAGE.md)。つながっていない理由の文はサーバの答え(/api/status の storage.message)
+  "重みの置き場所": "Model weight location",
+  "重みの置き場所: 外付け {dir}(作業場 {used}/{limit}GB)": "Model weights: external {dir} (work area {used}/{limit}GB)",
+  "重みの置き場所: 外付け {dir}(作業場 {used}GB)": "Model weights: external {dir} (work area {used}GB)",
+  "作業場(内蔵の {dir})の写し: {list}": "Copies in the work area (internal, {dir}): {list}",
+  "作業場(内蔵の {dir})には、まだ写しがありません": "No copies in the work area (internal, {dir}) yet",
+  "つながっています": "Connected",
+  "つながっていません": "Not connected",
+  "外付けの SSD({dir})がつながっていません": "The external SSD ({dir}) is not connected",
+  "外付けの SSD がつながっていません": "The external SSD is not connected",
+  "外付けの SSD がつながっていません(使えないエンジン: {names})": "The external SSD is not connected (engines unavailable: {names})",
+  "外付けから内蔵へ写しています": "Copying from the external SSD to the internal SSD",
+  "もう一度確かめる": "Check again",
+  "外付けの SSD をつなぎ直したあとに押します": "Press this after reconnecting the external SSD",
+  "ローカルに入れ直す": "Reinstall locally",
+  "このエンジンの重みを、内蔵の SSD に取り直します(確かめてから始めます)": "Downloads this engine's weights again onto the internal SSD (asks before starting)",
+  "{label} の重み 約 {size}GB を内蔵の SSD に取り直します。回線次第で長くかかります。よろしいですか?":
+    "Download the {label} weights (about {size}GB) again onto the internal SSD? This can take a long time depending on your connection.",
+  "{label} の重みを内蔵の SSD に取り直します。回線次第で長くかかります。よろしいですか?":
+    "Download the {label} weights again onto the internal SSD? This can take a long time depending on your connection.",
+  "内蔵の SSD に入れ直しています…": "Reinstalling onto the internal SSD…",
+  "{label} を内蔵の SSD に入れ直しています…": "Reinstalling {label} onto the internal SSD…",
 };
 
 // 読み込んだら、すぐ画面の文字を訳す(スクリプトは body の最後にあるので、要素はもうある)。上の「日本語 / English」の切り替えもつなぐ

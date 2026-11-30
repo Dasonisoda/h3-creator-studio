@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .config import Settings, settings as default_settings
-from . import h3imgcache
+from . import h3imgcache, storage
 from .gpu import smi_mib
 
 
@@ -71,6 +71,9 @@ class ComponentSpec:
     vram_need_mib: int = 0                          # 1 回の生成に要る VRAM の目安(同居できるかの判断に使う)
     vram_budget_gb: Optional[float] = None          # share のときの VRAM の利用枠の上書き(studio.toml の vram_budget_gb)
     budget_env: Callable[[int], dict] = lambda mib: {}   # share で起動するとき、利用枠(MiB)を環境変数にして渡す(exclusive では使わない)
+    # 外付けに置いたエンジンの置き場所の環境変数(studio/storage.py engine_env)。引数は「毎回読む重みを作業場から流すか」。
+    # scheduler が起動のときに extra_env として渡す(procman が studio.local.toml の env を後に重ねるので、書いた値が勝つ)
+    storage_env: Callable[[bool], dict] = lambda streaming: {}
 
     @property
     def base_url(self) -> str:
@@ -202,11 +205,12 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
     """設定(dir / port / env)を反映した ComponentSpec を返す。"""
     cfg = cfg or default_settings
     d = cfg.component_dir(name)
-    extra = cfg.component_env(name)
+    extra = storage.explicit_env(name, cfg)      # 書いた env。倉庫の中を指す置き場所(setup が共有させた TE)だけは storage_env が読み替える
 
     def make(label, default_port, **kw):
         port = cfg.component_port(name, default_port)
         spec = ComponentSpec(name=name, label=label, dir=d, port=port, extra_env=extra, vram_budget_gb=cfg.component_budget_gb(name), **kw)
+        spec.storage_env = lambda streaming: storage.engine_env(name, cfg, streaming)
         return spec
 
     if name == "h3":

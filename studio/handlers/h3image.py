@@ -204,5 +204,10 @@ async def cancel(job: Job, ctx: Ctx) -> None:
         await _send_interrupt(job, c)
 
 
-HANDLER = Handler(component=COMPONENT, normalize=normalize, run=run, cancel=cancel)
+def needs(job: Job, ctx: Ctx):
+    """要る重みの組(外付けの作業場に写すもの): そのステップ数の本体のキャッシュ(None ならエンジンの既定のステップ数)。"""
+    return job.params.get("steps")
+
+
+HANDLER = Handler(component=COMPONENT, normalize=normalize, run=run, cancel=cancel, needs=needs)
 HANDLERS = {"h3image.t2i": HANDLER, "h3image.edit": HANDLER}

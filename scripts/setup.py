@@ -15,6 +15,9 @@
   python scripts/setup.py --only upscale-realesrgan                        # 編集タブの AI 拡大: Real-ESRGAN(約 46MB)
   python scripts/setup.py --only upscale-rtxvsr --accept-nvidia-license    # 同: RTX Video Super Resolution(NVIDIA の利用条件に同意して。約 3GB)
   python scripts/setup.py --only upscale-seedvr2                           # 同: SeedVR2(高画質・遅い。NVIDIA の GPU と VRAM 6GB 以上。約 7GB)
+  python scripts/setup.py --storage /media/you/ssd/yuzu-models            # モデルの重みを外付け SSD(倉庫)に入れる(docs/STORAGE.md)
+  python scripts/setup.py --only h3 --storage local                       # h3 だけ、以後は内蔵に入れ直す(画面の「ローカルに入れ直す」)
+  python scripts/setup.py --refresh-storage                               # 倉庫の重みを書き直して、古いデータの読み出しの遅さを戻す
   (--mv は以前の名残。既定で入れるので、付けても何も変わらない)
 
 経過は logs/setup.log にも追記する(画面が消えても、どこで止まったか後から分かるように)。
@@ -40,7 +43,7 @@ from typing import Callable, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from studio import h3cache, h3imgcache  # noqa: E402
+from studio import h3cache, h3imgcache, storage  # noqa: E402
 from studio.config import Settings, load_settings  # noqa: E402
 
 AIVIS_VERSION = "1.2.0"
@@ -292,8 +295,42 @@ def write_local_env(local_toml: Path, name: str, key: str, value: str) -> bool:
     return True
 
 
+def write_local_value(local_toml: Path, head: str, key: str, literal: str) -> bool:
+    """studio.local.toml の節 head(例 "[storage]"・"[storage.placement]")に key = literal を書く(節が無ければ作る。同じキーがあれば
+    置き換える)。literal は TOML の値の書き方のまま(toml_string(...) か数字)。親の節に同じ名前の値が {...} の形で書いてあると節を足せない
+    (TOML の重複)ので、書かずに False。"""
+    lines = local_toml.read_text(encoding="utf-8").splitlines() if local_toml.is_file() else []
+    stripped = [_bare(ln) for ln in lines]
+    inner = head.strip("[]")
+    if "." in inner:
+        parent, leaf = inner.rsplit(".", 1)
+        if f"[{parent}]" in stripped:
+            i = stripped.index(f"[{parent}]")
+            j = next((k for k in range(i + 1, len(lines)) if stripped[k].startswith("[")), len(lines))
+            if any(re.match(rf"{re.escape(leaf)}\s*=", ln) for ln in stripped[i + 1:j]):
+                return False
+    entry = f"{key} = {literal}"
+    if head in stripped:
+        i = stripped.index(head)
+        j = next((k for k in range(i + 1, len(lines)) if stripped[k].startswith("[")), len(lines))
+        body = [ln for ln in lines[i + 1:j] if not re.match(rf"\s*{re.escape(key)}\s*=", ln)]
+        lines = lines[:i + 1] + [entry] + body + lines[j:]
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines += [head, entry]
+    local_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+ASSUME_YES = False       # --yes: 聞かずに既定で答える(画面の「ローカルに入れ直す」が、確認を済ませてから付ける)
+
+
 def ask_yes(question: str, default: bool = True) -> bool:
-    """端末で [Y/n] を聞く。端末でなければ(自動実行)既定にしない: False。"""
+    """端末で [Y/n] を聞く。端末でなければ(自動実行)既定にしない: False。--yes なら聞かずに既定。"""
+    if ASSUME_YES:
+        say(f"{question} [{'Y/n' if default else 'y/N'}] {'y' if default else 'n'}(--yes)")
+        return default
     if not sys.stdin or not sys.stdin.isatty():
         return False
     try:
@@ -442,7 +479,7 @@ def h3_cache_step(h3_dir: Path, venv: Path, want_ref: bool = True, env: dict = N
     return Step("h3: 量子化キャッシュの準備(scripts/prepare_lowvram.py)", [str(venv), script] + (["--ref"] if want_ref else []), env=step_env)
 
 
-def plan_existing_h3(h3_dir: Path, want_ref: bool = True, env: dict = None, plat: str = None) -> Optional[Step]:
+def plan_existing_h3(h3_dir: Path, want_ref: bool = True, env: dict = None, plat: str = None, moved: bool = False) -> Optional[Step]:
     """既に入れてあるエンジン(h3)の量子化キャッシュを確かめて知らせ、足りなければ作るか聞く(既定は「はい」)。作るなら、その手順を返す
     (走らせるのは、ほかのエンジンの準備と同じ段で)。聞かないで None を返すのは: 足りている / エンジンの venv が無い(先に install)/
     この PC ではエンジンが起動時に bf16 から作れる(Linux で RAM 48GB 以上。ここで prepare を走らせると、エンジンが使う bf16 の重みを
@@ -464,18 +501,26 @@ def plan_existing_h3(h3_dir: Path, want_ref: bool = True, env: dict = None, plat
         say("  このエンジンは古く、キャッシュを作る scripts/prepare_lowvram.py がありません。README の「エンジンの更新(git pull)」で"
             "更新してから、setup をもう一度実行してください")
         return None
+    keep_source = False
     if not (h3cache.group_offload(env) and h3cache.file_streaming(env, plat)):
-        say("  この PC では、エンジンが起動時に bf16 の重みから作れるので、無くても動きます。先に作っておくなら(bf16 の重みは消さずに残します):")
-        say("    " + h3cache.prepare_command(h3_dir, env, plat, ref=want_ref, keep_source=True))
-        return None
+        if not moved:
+            say("  この PC では、エンジンが起動時に bf16 の重みから作れるので、無くても動きます。先に作っておくなら(bf16 の重みは消さずに残します):")
+            say("    " + h3cache.prepare_command(h3_dir, env, plat, ref=want_ref, keep_source=True))
+            return None
+        # 置き場所を変えた(--storage): 新しい場所には bf16 の重みも無いので作る。この PC のエンジンは bf16 も読むので残す
+        keep_source = True
+        say("  重みの置き場所を変えたので、新しい場所にキャッシュを作ります(この PC のエンジンは bf16 の重みも読むので、消さずに残します)")
     say("  この PC(Windows、または RAM 48GB 未満)では、エンジンは重みをこのキャッシュのファイルから流すので、無いと使えません")
     say(f"  作るには数時間かかります(重みをシャード 1 つずつ取得して量子化し、取得した分は消す。ディスクの空き 約 "
         f"{sum(H3_CACHE_DISK_GB[k] for k in st['missing'])}GB、RAM 16GB で作れます。GPU は使いません)")
     if not ask_yes("  いま作りますか?"):
         say("  作らずに進みます。後で作るなら(スタジオを止めてから):")
-        say("    " + h3cache.prepare_command(h3_dir, env, plat, ref=want_ref))
+        say("    " + h3cache.prepare_command(h3_dir, env, plat, ref=want_ref, keep_source=keep_source))
         return None
-    return h3_cache_step(h3_dir, st["venv"], want_ref, env, plat)
+    step = h3_cache_step(h3_dir, st["venv"], want_ref, env, plat)
+    if keep_source:
+        step.argv.append("--keep-source")
+    return step
 
 
 # ---- 画像のエンジン(h3image)のテキストエンコーダ: 動画のエンジン(h3)が作った量子化済みを使う ----
@@ -491,6 +536,10 @@ def share_h3_te(cfg: Settings, h3_dir: Optional[Path], img_dir: Path, local_toml
     cfg.component_env で重ねる)。使わないなら {}。"""
     env = h3imgcache.engine_env(cfg)
     if h3imgcache.te_ready(img_dir, env):
+        return {}
+    if storage.placement("h3", cfg) != storage.placement("h3image", cfg):
+        # 片方だけ外付け: 共有すると、内蔵に置いた方まで外付けが無いと動かなくなる(または倉庫の外を読む)ので、それぞれに置く
+        say("  動画のエンジンと画像のエンジンの重みの置き場所(外付け / 内蔵)が違うので、テキストエンコーダは共有しません")
         return {}
     configured = str(cfg.component_env("h3image").get("H3IMG_TE_DIR") or "").strip()
     shared = h3cache.shared_te(h3_dir, h3cache.engine_env(cfg)) if h3_dir is not None and Path(h3_dir).is_dir() else None
@@ -696,21 +745,346 @@ def offer_shortcut(root: Path, plat: str = None, run: Callable = subprocess.run)
     return None
 
 
+# ---- 外付け SSD に重みを置く(--storage / --refresh-storage。docs/STORAGE.md。倉庫の並びと判定は studio/storage.py) ----
+# 倉庫(外付け)にはダウンロードとキャッシュ作りを置き、生成のたびに読む重みだけを管理役が内蔵の作業場へ写す。setup は倉庫を決めて確かめ、
+# この実行で入れるエンジンの placement を external にし、準備の手順を倉庫に向けた環境変数で走らせる。すでに内蔵にある重みは動かさない。
+
+STORAGE_ENGINES = ("h3", "h3image", "ace")      # 倉庫に置けるエンジン(AivisSpeech・道具・venv は内蔵のまま)
+SPEED_TEST_BYTES = 1024 ** 3
+SPEED_CHUNK = 8 * 1024 ** 2
+SPEED_FILE = ".yuzu-speedtest.part"
+WARN_FS = ("exfat", "vfat", "fat", "fat32", "msdos")
+
+
+def storage_need_gb(targets, ref: bool = True, ace_xl: bool = False) -> int:
+    """倉庫に入れるものの合計の目安(GB)。"""
+    table = {"h3": storage.APPROX_GB["h3"] if ref else storage.APPROX_GB_H3_NO_REF, "h3image": storage.APPROX_GB["h3image"],
+             "ace": storage.APPROX_GB_ACE_XL if ace_xl else storage.APPROX_GB["ace"], "llm": storage.APPROX_GB["llm"]}
+    return sum(table.get(t, 0) for t in targets)
+
+
+def _proc_mounts_fs(path: Path, mounts: str = "/proc/mounts") -> Optional[str]:
+    try:
+        with open(mounts, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    real, best = os.path.realpath(path), ("", None)
+    for ln in lines:
+        parts = ln.split()
+        if len(parts) < 3:
+            continue
+        mnt = parts[1].replace("\\040", " ")
+        if (real == mnt or real.startswith(mnt.rstrip("/") + "/")) and len(mnt) >= len(best[0]):
+            best = (mnt, parts[2].lower())
+    return best[1]
+
+
+def _win_fs_type(path: Path) -> Optional[str]:
+    try:
+        import ctypes
+        root = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
+        buf = ctypes.create_unicode_buffer(64)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(ctypes.c_wchar_p(root), None, 0, None, None, None, buf, len(buf))
+        return buf.value.lower() if ok and buf.value else None
+    except Exception:  # noqa: BLE001  分からなければ知らせないだけ
+        return None
+
+
+def fs_type(path: Path, plat: str = None, run: Callable = subprocess.run) -> Optional[str]:
+    """フォルダのあるドライブのファイルシステム(小文字。分からなければ None)。Linux は findmnt(無ければ /proc/mounts)、
+    Windows は GetVolumeInformationW。ほかの OS は確かめない。"""
+    if is_win(plat):
+        return _win_fs_type(Path(path))
+    if (plat or sys.platform).startswith("linux"):
+        try:
+            out = run(["findmnt", "-no", "FSTYPE", "--target", str(path)], capture_output=True, text=True, timeout=10)
+            if out.returncode == 0 and (out.stdout or "").strip():
+                return out.stdout.strip().splitlines()[0].strip().lower()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return _proc_mounts_fs(Path(path))
+    return None
+
+
+def _write_speed(path: Path, buf, n: int) -> float:
+    """n 回 buf を書いて fsync するまでの速さ(MB/s)。Linux は O_DIRECT(OS のキャッシュを通さない)を先に試す。"""
+    direct = getattr(os, "O_DIRECT", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+    for extra in ((direct, 0) if direct else (0,)):
+        try:
+            fd = os.open(path, flags | extra, 0o644)
+        except OSError:
+            continue
+        try:
+            t0 = time.monotonic()
+            for _ in range(n):
+                os.write(fd, buf)
+            os.fsync(fd)
+            dt = time.monotonic() - t0
+        except OSError:
+            if extra:            # O_DIRECT を受けないファイルシステム: 普通に書き直す
+                continue
+            raise
+        finally:
+            os.close(fd)
+        return n * len(buf) / max(dt, 1e-6) / 1e6
+    raise OSError(f"{path} を開けません")
+
+
+def _win_read_unbuffered(path: Path, chunk: int) -> Optional[float]:
+    """Windows: キャッシュを通さずに読む(FILE_FLAG_NO_BUFFERING)。だめなら None(呼ぶ側が普通に読む)。"""
+    try:
+        import ctypes
+        import mmap
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateFileW.restype = wintypes.HANDLE
+        h = k32.CreateFileW(str(path), 0x80000000, 1, None, 3, 0x20000000, None)     # GENERIC_READ, 共有読み, OPEN_EXISTING, NO_BUFFERING
+        if not h or h == wintypes.HANDLE(-1).value:
+            return None
+        mm = mmap.mmap(-1, chunk)            # ページ境界にそろう(NO_BUFFERING の条件)
+        cbuf = (ctypes.c_char * chunk).from_buffer(mm)
+        got, total, t0 = wintypes.DWORD(), 0, time.monotonic()
+        try:
+            while k32.ReadFile(h, cbuf, chunk, ctypes.byref(got), None) and got.value:
+                total += got.value
+        finally:
+            k32.CloseHandle(h)
+            del cbuf
+            mm.close()
+        return total / max(time.monotonic() - t0, 1e-6) / 1e6 if total else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _read_speed(path: Path, buf, plat: str = None) -> float:
+    """読み込みの速さ(MB/s)。Linux は O_DIRECT、だめなら OS にキャッシュを捨てさせて(posix_fadvise)から読む。Windows は NO_BUFFERING。"""
+    if is_win(plat):
+        mbps = _win_read_unbuffered(path, len(buf))
+        if mbps is not None:
+            return mbps
+    direct = getattr(os, "O_DIRECT", 0)
+    for extra in ((direct, 0) if direct else (0,)):
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | extra)
+        except OSError:
+            continue
+        try:
+            if not extra and hasattr(os, "posix_fadvise"):
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            total, t0 = 0, time.monotonic()
+            while True:
+                got = os.readv(fd, [buf]) if hasattr(os, "readv") else len(os.read(fd, len(buf)))
+                if not got:
+                    break
+                total += got
+            dt = time.monotonic() - t0
+        except OSError:
+            if extra:
+                continue
+            raise
+        finally:
+            os.close(fd)
+        return total / max(dt, 1e-6) / 1e6
+    raise OSError(f"{path} を開けません")
+
+
+def speed_test(folder: Path, size: int = SPEED_TEST_BYTES, plat: str = None) -> tuple:
+    """size(既定 1GB)を書いて読む。(書き込み MB/s, 読み込み MB/s)。中身は乱数(圧縮する SSD でも実際の速さになるように)。"""
+    import mmap
+    path = Path(folder) / SPEED_FILE
+    buf = mmap.mmap(-1, SPEED_CHUNK)       # ページ境界にそろった領域(O_DIRECT の条件)
+    buf.write(os.urandom(SPEED_CHUNK))
+    try:
+        n = max(1, size // SPEED_CHUNK)
+        return _write_speed(path, buf, n), _read_speed(path, buf, plat)
+    finally:
+        buf.close()
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def check_storage(folder, targets, ref: bool = True, ace_xl: bool = False, plat: str = None,
+                  speed: Callable = None, fstype: Callable = None) -> Optional[Path]:
+    """--storage <フォルダ> の確かめ: 書き込めるか・フォーマット(exFAT は警告)・空き(入れるものの合計と比べる)・速さ(1GB を書いて読む。
+    読み込みが 300MB/s 未満なら警告)。続けられれば、そのフォルダ(絶対パス)。書き込めない・空きが足りず続けないなら None。
+    speed / fstype は速さ・フォーマットを調べる関数(既定は speed_test / fs_type。テストで差し替える)。"""
+    speed, fstype = speed or speed_test, fstype or fs_type
+    d = Path(os.path.abspath(Path(folder).expanduser()))
+    say("\n== 外付けの倉庫(モデルの重みの置き場所) ==")
+    say(f"  場所: {d}")
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / ".yuzu-write-test.part"
+        probe.write_bytes(b"ok")
+        probe.unlink()
+    except OSError as e:
+        say(f"失敗しました: {d} に書き込めません({e})。外付けの SSD がつながっているか、書き込みの権限を確かめてください")
+        return None
+    fs = fstype(d, plat)
+    say(f"  フォーマット: {fs or '不明'}")
+    if fs in WARN_FS:
+        say("  ※ exFAT(FAT)は、大きなファイルの多い使い方で遅くなりやすく、取り外しのときに壊れやすい形式です。"
+            "NTFS(Windows)か ext4(Linux)でフォーマットし直すのをすすめます(このまま続けることもできます)")
+    need = storage_need_gb(targets, ref, ace_xl)
+    free_gb = shutil.disk_usage(d).free / 1e9
+    say(f"  空き: {free_gb:.0f}GB(この実行で入れるもの: {', '.join(targets) or 'なし'}。約 {need}GB)")
+    if targets and free_gb < need:
+        say(f"  ※ 空きが足りないかもしれません(約 {need}GB 要ります)")
+        if not ask_yes("  それでも続けますか?", default=False):
+            return None
+    say("  速さを測っています(1GB を書いて読みます)")
+    try:
+        write_mbps, read_mbps = speed(d)
+    except OSError as e:
+        say(f"  ※ 速さを測れませんでした({e})")
+    else:
+        say(f"  書き込み {write_mbps:.0f}MB/s / 読み込み {read_mbps:.0f}MB/s")
+        if read_mbps < storage.SLOW_MBPS:
+            say(f"  ※ 読み込みが {storage.SLOW_MBPS}MB/s 未満です。生成のたびに読む重みを内蔵へ写すのに時間がかかります"
+                "(USB 3.2 Gen2(10Gbps)以上のポートとケースをすすめます)")
+    return d
+
+
+def local_weights_present(name: str, cfg: Settings, plat: str = None) -> bool:
+    """いまの置き場所(内蔵)に、そのエンジンの重みがあるか(まとめの表の「モデル: あり」と同じ見方)。倉庫に置いたものは False。"""
+    if storage.is_external(name, cfg):
+        return False
+    if name == "llm":
+        from studio import llm
+        return (llm.tools_dir_of(cfg) / llm.MODEL_FILE).is_file()
+    d = cfg.component_dir(name)
+    return bool(d.is_dir() and component_status(name, d, plat, env=h3imgcache.engine_env(cfg), cfg=cfg)[1])
+
+
+def storage_targets(selected: list, want_llm: bool, explicit: bool, cfg: Settings, plat: str = None) -> tuple:
+    """(倉庫に置くもの, 内蔵のままにするもの)。--only で名前を書いたものは、内蔵に重みがあっても倉庫に入れ直す。書いていなければ、
+    すでに内蔵に重みのあるエンジンは動かさない(倉庫に移すには --only <エンジン> --storage <フォルダ> で入れ直す)。"""
+    names = [n for n in selected if n in STORAGE_ENGINES] + (["llm"] if want_llm else [])
+    keep = [] if explicit else [n for n in names if local_weights_present(n, cfg, plat)]
+    return [n for n in names if n not in keep], keep
+
+
+def _placement_toml(local_toml: Path, names, value: str) -> bool:
+    ok = True
+    for n in names:
+        ok = write_local_value(local_toml, "[storage.placement]", n, toml_string(value)) and ok
+    if not ok:
+        say("  studio.local.toml の [storage] に placement = {...} があるので、placement を書けませんでした。"
+            f"そこに {', '.join(f'{n} = {value!r}' for n in names)} を書いてください")
+    return ok
+
+
+def _set_placement(cfg: Settings, names, value: str) -> None:
+    """このプロセスの設定にも置き場所を入れる(この後の準備の手順の環境変数・同梱 LLM の取得先が、新しい置き場所を見る)。"""
+    st = dict(cfg.storage)
+    st["placement"] = {**dict(st.get("placement") or {}), **{n: value for n in names}}
+    cfg.storage = st
+
+
+def apply_external_storage(cfg: Settings, local_toml: Path, folder: Path, targets: list) -> bool:
+    """倉庫に目印を置き、studio.local.toml に [storage] external_dir と、この実行で入れるものの placement = "external" を書く
+    (このプロセスの設定にも入れる)。"""
+    storage.write_marker(folder)
+    if not write_local_value(local_toml, "[storage]", "external_dir", toml_string(folder)):
+        say("失敗しました: studio.local.toml に [storage] を書けませんでした")
+        return False
+    cfg.storage = {**dict(cfg.storage), "external_dir": str(folder)}
+    _set_placement(cfg, targets, "external")
+    _placement_toml(local_toml, targets, "external")
+    for n in targets:
+        say(f"  {storage.LABELS.get(n, n)}: 倉庫に入れます")
+    return True
+
+
+def storage_step_env(name: str, cfg: Settings) -> dict:
+    """倉庫に置いたエンジンの準備の手順に渡す環境変数(HF_HUB_CACHE・H3_*_PREQUANT_DIR・H3IMG_*・ACESTEP_CHECKPOINTS_DIR。
+    キャッシュは作業場ではなく倉庫に作る)。studio.local.toml の [components.<名前>.env] に書いた変数は、そちらを使う。"""
+    explicit = storage.explicit_env(name, cfg)
+    return {k: v for k, v in storage.engine_env(name, cfg, streaming=False).items() if k not in explicit}
+
+
+def refresh_storage(cfg: Settings, report_s: float = 5.0) -> int:
+    """倉庫の重みを書き直す(ファイルごとに一時的な名前へ写して置き換える。更新時刻はそのまま)。電源を入れずに長く置いた SSD の
+    古いデータの読み出しが遅くなるのを戻す。終了コード。"""
+    root = storage.external_root(cfg)
+    if root is None:
+        say("倉庫が決まっていません(setup --storage <フォルダ> で決めてください)")
+        return 1
+    if storage.read_marker(root) is None:
+        say(f"外付けの SSD({root})がつながっていません(目印 {storage.MARKER} が読めません)")
+        return 1
+    files = []
+    for dirpath, _dirs, names in os.walk(root):
+        for n in names:
+            f = Path(dirpath) / n
+            if n == storage.MARKER or n.endswith(".part") or storage.is_link(f) or not f.is_file():
+                continue
+            files.append(f)
+    total = sum(f.stat().st_size for f in files)
+    say(f"== 倉庫の書き直し: {root} ==")
+    say(f"  {len(files)} 個のファイル、{total / 2**30:.1f}GB を書き直します(古いデータの読み出しの遅さを戻します)。"
+        "スタジオとエンジンを止めてから実行してください")
+    done, t0, last, skipped = 0, time.monotonic(), time.monotonic(), []
+    for f in files:
+        size = f.stat().st_size
+        if shutil.disk_usage(f.parent).free < size + 2**30:
+            skipped.append(f)
+            say(f"  空きが足りないので飛ばします: {f}")
+            continue
+        tmp = f.with_name(f".{f.name}.refresh.part")
+        try:
+            with open(f, "rb") as fi, open(tmp, "wb") as fo:
+                while True:
+                    buf = fi.read(storage.CHUNK)
+                    if not buf:
+                        break
+                    fo.write(buf)
+                    done += len(buf)
+                    now = time.monotonic()
+                    if now - last >= report_s:
+                        last = now
+                        mbps = done / max(now - t0, 1e-6) / 1e6
+                        say(f"  ... {done / 2**30:.1f}/{total / 2**30:.1f}GB({mbps:.0f}MB/s、残り 約 {(total - done) / 1e6 / max(mbps, 1e-6) / 60:.0f} 分)")
+                fo.flush()
+                os.fsync(fo.fileno())
+            shutil.copystat(f, tmp)        # 更新時刻はそのまま(作業場の写しを、倉庫が新しくなったと見て写し直さないように)
+            os.replace(tmp, f)
+        except OSError as e:
+            skipped.append(f)
+            say(f"  書き直せませんでした(使用中かもしれません): {f}({e})")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    dt = time.monotonic() - t0
+    say(f"  終わりました: {done / 2**30:.1f}GB、{dt:.0f} 秒({done / max(dt, 1e-6) / 1e6:.0f}MB/s)"
+        + (f"。{len(skipped)} 個は書き直せませんでした" if skipped else ""))
+    return 1 if skipped else 0
+
+
 # ---- 状態の確認(まとめの表) ----
 
-def component_status(name: str, d: Path, plat: str = None, env: dict = None) -> tuple:
+def component_status(name: str, d: Path, plat: str = None, env: dict = None, cfg: Settings = None) -> tuple:
     """(環境あり, モデルあり or None=不要)。env はエンジンの環境変数(h3image のテキストエンコーダの場所 H3IMG_TE_DIR を見る。
-    動画のエンジンのものを使う設定では models/te が無いので、そこだけ見ると「モデル: 未」と出て再実行を促してしまう)。"""
+    動画のエンジンのものを使う設定では models/te が無いので、そこだけ見ると「モデル: 未」と出て再実行を促してしまう)。
+    cfg を渡せば、外付けの倉庫に置いたエンジン(studio/storage.py)は倉庫の中を見る。"""
     def exists(*parts):
         return Path(d, *parts).exists()
     sub = "Scripts/python.exe" if is_win(plat) else "bin/python"
+    ext = storage.external_root(cfg) if cfg is not None and storage.is_external(name, cfg) else None
     if name == "h3":
-        return exists("venv", sub) or exists(".venv", sub), exists("models", "prequant", "transformer_int8")
+        models = (ext / storage.H3_PREQUANT / storage.H3_BASE).exists() if ext else exists("models", "prequant", "transformer_int8")
+        return exists("venv", sub) or exists(".venv", sub), models
     if name == "h3image":
         return exists(".venv", sub) or exists("venv", sub), h3imgcache.te_ready(d, env or {})
     if name == "ace":
         script = "run_api_server_fast.bat" if is_win(plat) else "run_api_server_fast.sh"
-        return exists(".venv", sub) and exists(script), exists("checkpoints", "acestep-v15-turbo")
+        models = (ext / storage.ACE_CHECKPOINTS / "acestep-v15-turbo").exists() if ext else exists("checkpoints", "acestep-v15-turbo")
+        return exists(".venv", sub) and exists(script), models
     return find_aivis_exe(d, plat) is not None, None
 
 
@@ -900,7 +1274,7 @@ def gpu_info() -> Optional[tuple]:
     return parse_gpu_query(out.stdout) if out.returncode == 0 else None
 
 
-def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool = True) -> bool:
+def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool = True, external: bool = False) -> bool:
     """事前確認を表示する。続行できなければ False。"""
     say("== 事前確認 ==")
     ok = True
@@ -921,7 +1295,8 @@ def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool
     free_path.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(free_path).free / 2**30
     say(f"  ディスクの空き({free_path}): {free:.0f}GB")
-    for w in resource_warnings(ram, gpu[1] if gpu else None) + [x for x in [disk_warning(free, models, ref)] if x]:
+    # 重みを倉庫(外付け)に入れるときは、内蔵の空きをモデルの大きさと比べない(倉庫の空きは check_storage が見る)
+    for w in resource_warnings(ram, gpu[1] if gpu else None) + [x for x in [disk_warning(free, models and not external, ref)] if x]:
         say(f"  ※ {w}")
     return ok
 
@@ -945,6 +1320,12 @@ def parse_only(only: str, enabled: list, no_mv: bool = False) -> tuple:
     want = [x.strip() for x in only.split(",") if x.strip()]
     bad = [x for x in want if x != MV_NAME and x not in enabled]
     return [n for n in ORDER if n in want and n in enabled], MV_NAME in want, bad
+
+
+def split_llm(only: str) -> tuple:
+    """--only の値 → (同梱 LLM も対象か, 残りの --only)。llm はエンジンではないので取り分ける(--only llm --storage local は画面の「ローカルに入れ直す」)。"""
+    want = [x.strip() for x in (only or "").split(",") if x.strip()]
+    return "llm" in want, ",".join(x for x in want if x != "llm")
 
 
 def split_upscale(only: str) -> tuple:
@@ -1321,9 +1702,11 @@ def print_summary(cfg: Settings, selected: list, mv: Optional[bool] = None, ups:
     say("\n== まとめ ==")
     for name in selected:
         d = cfg.component_dir(name)
-        env_ok, models_ok = component_status(name, d, env=h3imgcache.engine_env(cfg))
+        env_ok, models_ok = component_status(name, d, env=h3imgcache.engine_env(cfg), cfg=cfg)
         say(f"  {name:8} {COMPS[name].label}")
         say(f"           場所: {d}")
+        if storage.is_external(name, cfg):
+            say(f"           重み: 外付けの倉庫 {storage.external_root(cfg)}")
         say(f"           環境: {'あり' if env_ok else '未'}    モデル: "
             + ("不要(配布版)" if models_ok is None else "あり" if models_ok else "未"))
     if mv is not None:
@@ -1339,7 +1722,7 @@ def print_summary(cfg: Settings, selected: list, mv: Optional[bool] = None, ups:
             say(f"           環境: {'あり' if ok else '未'}")
     start = ".\\run.bat" if is_win() else "./run.sh"
     say(f"\n起動: {start}   → ブラウザで http://{cfg.host}:{cfg.port}")
-    if any(component_status(n, cfg.component_dir(n), env=h3imgcache.engine_env(cfg))[1] is False for n in selected):
+    if any(component_status(n, cfg.component_dir(n), env=h3imgcache.engine_env(cfg), cfg=cfg)[1] is False for n in selected):
         say("モデルが「未」のエンジンは、setup(--no-models なし)をもう一度実行すると続きから用意します。")
 
 
@@ -1357,40 +1740,84 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--shortcut", action="store_true", help="Windows のデスクトップの起動アイコンだけを作る(ほかは何もしない)")
     p.add_argument("--accept-nvidia-license", action="store_true",
                    help="--only upscale-rtxvsr で、NVIDIA の利用条件(nvidia-vfx の独自ライセンス)に同意して入れる")
+    p.add_argument("--storage", default="", metavar="フォルダ|local",
+                   help="モデルの重みを外付け SSD のフォルダ(倉庫)に入れる。local なら以後は内蔵に入れる(--only と組み合わせて、そのエンジンだけ入れ直す)")
+    p.add_argument("--refresh-storage", action="store_true", help="倉庫の重みを書き直して、古いデータの読み出しの遅さを戻す(ほかは何もしない)")
+    p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
     return p.parse_args(argv)
 
 
 def main(argv: list = None) -> int:
+    global ASSUME_YES
+    try:
+        return _main(argv)
+    finally:
+        ASSUME_YES = False            # --yes はその実行の間だけ
+
+
+def _main(argv: list = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, OSError):
             pass
+    global ASSUME_YES
     args = parse_args(argv)
+    ASSUME_YES = bool(args.yes)
     cfg = load_settings(REPO_ROOT)
     if args.shortcut:
         if not is_win():
             say("起動アイコンを作るのは Windows だけです。Linux は ./run.sh --open で、準備ができたらブラウザが開きます。")
             return 0
         return 0 if offer_shortcut(Path(cfg.root)) else 1
+    if args.refresh_storage:
+        return refresh_storage(cfg)
     if args.components_dir:
         cfg.components_dir = args.components_dir
         say(f"エンジンの取り込み先: {cfg.component_dir('h3').parent}(この場所を使い続けるなら studio.local.toml に components_dir = '...' を書いてください)")
     enabled = [n for n in ORDER if n in cfg.component_names()]
-    ups, rest = split_upscale(args.only)
-    if args.only.strip() and not rest:          # 拡大の道具だけ(エンジンも MV の道具も触らない)
+    llm_only, only = split_llm(args.only)
+    ups, rest = split_upscale(only)
+    if args.only.strip() and not rest:          # 拡大の道具・同梱 LLM だけ(エンジンも MV の道具も触らない)
         selected, want_mv, bad = [], False, []
     else:
         selected, want_mv, bad = parse_only(rest, enabled, args.no_mv)
     if bad:
-        say(f"--only に使えない名前があります: {', '.join(bad)}(使えるのは {', '.join(enabled + [MV_NAME] + list(UPSCALE_TARGETS))})")
+        say(f"--only に使えない名前があります: {', '.join(bad)}(使えるのは {', '.join(enabled + [MV_NAME, 'llm'] + list(UPSCALE_TARGETS))})")
         return 2
+    want_llm = args.llm or llm_only
     models = not args.no_models
-    say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + ['upscale-' + m for m in ups])}"
+    say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + (['llm'] if want_llm else []) + ['upscale-' + m for m in ups])}"
         + ("   [環境だけ。モデルは取得しません]" if not models else ""))
 
+    # 重みの置き場所(--storage)。外付けは、確かめてから [storage] を書き、この実行で入れるものの準備を倉庫に向ける。local は終わってから書く
+    local_toml = Path(cfg.root) / "studio.local.toml"
+    storage_arg = args.storage.strip()
+    ext_targets, local_targets = [], []
     try:
-        if selected and not check_prerequisites(selected, models, Path(cfg.root) / cfg.components_dir, ref=not args.no_ref):
+        if storage_arg.lower() == "local":
+            local_targets = [n for n in selected if n in STORAGE_ENGINES] + (["llm"] if want_llm else [])
+            if storage.external_root(cfg) is None:
+                say("重みの置き場所: 倉庫(外付け)は決まっていません。いまも内蔵に入れます")
+            elif local_targets:
+                _set_placement(cfg, local_targets, "local")
+                say(f"重みの置き場所: {', '.join(local_targets)} を内蔵に入れ直します(倉庫の重みはそのまま残します)")
+        elif storage_arg:
+            ext_targets, kept = storage_targets(selected, want_llm, bool(args.only.strip()), cfg)
+            for n in kept:
+                say(f"  {storage.LABELS.get(n, n)}: 重みがすでに内蔵にあるので、内蔵のまま使います"
+                    f"(倉庫に移すには setup --only {n} --storage <フォルダ> で入れ直します)")
+            folder = check_storage(storage_arg, ext_targets, ref=not args.no_ref, ace_xl=args.ace_xl)
+            if folder is None or not apply_external_storage(cfg, local_toml, folder, ext_targets):
+                return 1
+    except KeyboardInterrupt:
+        return 130
+    moved = set(ext_targets) | set(local_targets)       # 置き場所を変えたもの(既存のエンジンでも、新しい場所にキャッシュを作る)
+
+    try:
+        external = any(storage.is_external(n, cfg) for n in selected)
+        if selected and not check_prerequisites(selected, models, Path(cfg.root) / cfg.components_dir, ref=not args.no_ref,
+                                                external=external):
             say("\n足りないものを入れてから、setup をもう一度実行してください。")
             return 1
     except KeyboardInterrupt:
@@ -1414,14 +1841,18 @@ def main(argv: list = None) -> int:
             sources[name] = src
             say(f"[{name}] {src.message}")
             if name == "h3" and src.action == "existing" and models:
-                h3_build = plan_existing_h3(src.path, want_ref=not args.no_ref, env=h3cache.engine_env(cfg))
+                h3_build = plan_existing_h3(src.path, want_ref=not args.no_ref, env=h3cache.engine_env(cfg), moved="h3" in moved)
+                if h3_build is not None:
+                    h3_build.env = {**storage_step_env("h3", cfg), **h3_build.env}
             if name == "h3image" and models and src.action in ("existing", "present", "clone"):
                 h3_src = sources.get("h3")
                 h3_dir = h3_src.path if h3_src is not None and h3_src.action in ("existing", "present") else cfg.component_dir("h3")
                 img_env = share_h3_te(cfg, h3_dir, src.path, Path(cfg.root) / "studio.local.toml")
             if name == "h3image" and src.action == "existing" and models:
                 img_build = plan_existing_h3image(src.path, env=h3imgcache.engine_env(cfg),
-                                                  extra_env={**cfg.component_env("h3image"), **img_env})
+                                                  extra_env={**storage.explicit_env("h3image", cfg), **img_env})
+                if img_build is not None:
+                    img_build.env = {**storage_step_env("h3image", cfg), **img_build.env}
             if src.action == "clone":
                 if not git_clone(COMPS[name].url, src.path):
                     return 1
@@ -1448,10 +1879,11 @@ def main(argv: list = None) -> int:
                 say(f"  ※ {COMPS[name].notice}")
             ensure_uv_on_path()
             # h3image の準備には、設定の [components.h3image.env](H3IMG_TE_DIR / H3IMG_STEPS など)も渡す(エンジンの起動と同じ環境で作る)
-            extra_env = python312_env() if name == "h3" else {**cfg.component_env("h3image"), **img_env} if name == "h3image" else {}
+            extra_env = python312_env() if name == "h3" else {**storage.explicit_env("h3image", cfg), **img_env} if name == "h3image" else {}
             have_venv = (d / ".venv" / ("Scripts/python.exe" if is_win() else "bin/python")).exists()
             for step in component_steps(name, models=models, ace_xl=args.ace_xl, h3_ref=not args.no_ref, have_venv=have_venv,
                                         h3image_steps=h3imgcache.default_steps(h3imgcache.engine_env(cfg))):
+                step.env = {**storage_step_env(name, cfg), **step.env}       # 倉庫に置くエンジンは、取得もキャッシュ作りも倉庫に
                 step.env.update(extra_env)
                 if not run_step(step, d):
                     return 1
@@ -1468,7 +1900,7 @@ def main(argv: list = None) -> int:
             if not run_step(img_build, sources["h3image"].path):
                 return 1
 
-        if args.llm and not prefetch_llm(cfg):
+        if want_llm and not prefetch_llm(cfg):
             return 1
         mv_ok = None
         if want_mv:
@@ -1484,8 +1916,12 @@ def main(argv: list = None) -> int:
         say("\n中断しました。setup をもう一度実行すると続きから進みます。")
         return 130
 
+    if local_targets and storage.external_root(cfg) is not None:
+        # 内蔵に入れ直せた: 以後このエンジンは内蔵から起動する(管理役は「ローカルに入れ直す」の終わりに読み直す)
+        _placement_toml(local_toml, local_targets, "local")
+        say(f"\n重みの置き場所: {', '.join(local_targets)} は以後、内蔵に置きます(studio.local.toml の [storage.placement] に書きました)")
     print_summary(cfg, selected, mv_ok, up_ok)
-    if selected:        # 道具だけを入れたとき(画面の「入れる」も含む)は、起動アイコンの確認を出さない
+    if selected and not ASSUME_YES:     # 道具だけを入れたとき(画面の「入れる」も含む)・画面からの入れ直しは、起動アイコンの確認を出さない
         offer_shortcut(Path(cfg.root))
     return 0
 

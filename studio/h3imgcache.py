@@ -44,9 +44,11 @@ def _is_win(plat: str = None) -> bool:
 
 
 def engine_env(cfg: Settings = None) -> dict:
-    """エンジンが受け取る環境変数(管理役の環境に studio.toml の [components.h3image.env] を重ねたもの。procman.start と同じ)。"""
+    """エンジンが受け取る環境変数(管理役の環境に studio.toml の [components.h3image.env] を重ねたもの。procman.start と同じ)。
+    外付けに置いたとき(studio/storage.py)は、キャッシュ・テキストエンコーダの場所を倉庫(外れていれば作業場の写し)にする。"""
+    from . import storage
     cfg = cfg or config.settings
-    return {**os.environ, **cfg.component_env(COMPONENT)}
+    return {**os.environ, **storage.check_env(COMPONENT, cfg), **storage.explicit_env(COMPONENT, cfg)}
 
 
 def default_steps(env: dict = None) -> int:

@@ -59,6 +59,8 @@ GIF は冒頭 14 秒(クリックで元の動画)。元の動画と、作った�
 | AivisSpeech(読み上げ) | 約 1.2GB(配布版。実行環境と標準の音声モデルを含む。取得は約 0.3GB) | —(配布版に含む) |
 | 同梱 LLM / MV の道具 | 約 5.6GB(Gemma 4 E4B + 投影ファイル)/ 約 1.3GB | — |
 
+内蔵 SSD が小さい PC は、モデルの重みを外付け SSD に置ける(`setup --storage <フォルダ>`。生成のたびに読む重みだけを内蔵に写して使う)。docs/USAGE.md の「[重みを外付け SSD に置く](docs/USAGE.md#重みを外付け-ssd-に置く)」。
+
 
 ## 稼働 OS
 
@@ -159,6 +161,7 @@ cd h3-creator-studio
 | `--no-mv` | MV タブの音声処理(Demucs・librosa、CPU 版 torch。ダウンロード約 0.3〜0.4GB、ディスク約 1.3GB)を入れない(既定では `components/mvtools/` に入れる)。`--only mvtools` でこれだけ。`--mv` は以前の名残で、付けても何も変わらない |
 | `--ace-xl` | 音楽に XL モデルも入れる(約 45GB。既定は 2B のみで約 15GB) |
 | `--no-ref` | 動画の参照モード(参照から・Vocal Lock)用のキャッシュ(約 32GB)を作らない。参照モードを使わない人向け(Windows と RAM 48GB 未満の PC では、MV と、参照画像を使う(人物の画像にセリフを合わせる、景色の画像を使う)ショート動画も作れなくなる。後から作るには下の「トラブルシューティング」) |
+| `--storage <フォルダ>` / `--refresh-storage` | モデルの重みを外付け SSD などのフォルダ(倉庫)に入れる(例 `.\setup.bat --storage D:\yuzu-models`)。生成のたびに読む重みだけを内蔵 SSD の作業場に写して使う。書き込み・フォーマット(exFAT は警告)・空き・速さを確かめてから `[storage]` を書く。すでに内蔵にある重みは動かさない。`--storage local` で以後は内蔵に戻す。`--refresh-storage` は、長く置いて読み出しが遅くなった外付けの重みを書き直す。詳しくは docs/USAGE.md の「[重みを外付け SSD に置く](docs/USAGE.md#重みを外付け-ssd-に置く)」 |
 | `--components-dir <場所>` | エンジンの取り込み先を変える |
 | `--clone-anyway` | 下の「既に入れている人」のフォルダがあっても、取り込み直す |
 
