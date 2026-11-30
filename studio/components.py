@@ -102,6 +102,41 @@ def _ace_command(d: Path) -> list:
     return ["cmd", "/c", script] if _is_win() else ["bash", script]
 
 
+SDCPP_MODELS = {"diffusion_models": (".gguf", ".safetensors"), "text_encoders": (".gguf", ".safetensors"), "vae": (".safetensors",)}
+
+
+def sdcpp_model_files(d: Path) -> dict:
+    """components/sdcpp/models の中の FLUX 3 の部品(diffusion_models / text_encoders / vae に 1 つずつ)。無い種類は None。"""
+    out = {}
+    for sub, exts in SDCPP_MODELS.items():
+        files = sorted(p for p in (d / "models" / sub).glob("*") if p.suffix.lower() in exts) if (d / "models" / sub).is_dir() else []
+        out[sub] = files[0] if files else None
+    return out
+
+
+def sdcpp_max_vram_gib(total_mib: Optional[int], budget_mib: Optional[int] = None) -> int:
+    """sd-server の --max-vram(GiB)。利用枠(share)があればそれ、無ければ総 VRAM − 1.5GiB。下限 4(それ未満は流す単位が増えるだけで遅い)。"""
+    mib = budget_mib if budget_mib else (total_mib - 1536 if total_mib else 6 * 1024)
+    return max(4, int(mib // 1024))
+
+
+def _sdcpp_command(d: Path, port: int, max_vram_gib: int) -> list:
+    """stable-diffusion.cpp の sd-server(docs/LITE.md)。実行ファイルは bin/、無ければ自前ビルドの src/build/bin/。
+    モデルは起動時に決め打ち(recipe の自動判定に頼らない)。使わないときの重みの解放は --weight-residency-ttl。"""
+    _require_dir("sdcpp", d)
+    exe = "sd-server.exe" if _is_win() else "sd-server"
+    path = _find_first([d / "bin" / exe, d / "src" / "build" / "bin" / exe, d / "src" / "build" / "bin" / "Release" / exe])
+    if path is None:
+        raise ComponentNotInstalled("sdcpp", f"{d} に {exe} がありません(bin/ か src/build/bin/)。setup --lite を実行してください。")
+    files = sdcpp_model_files(d)
+    missing = [sub for sub, p in files.items() if p is None]
+    if missing:
+        raise ComponentNotInstalled("sdcpp", f"{d}/models に {', '.join(missing)} の重みがありません。setup --lite を実行してください。")
+    return [str(path), "--listen-ip", "127.0.0.1", "--listen-port", str(port), "--model-dir", str(d / "models"),
+            "--diffusion-model", str(files["diffusion_models"]), "--llm", str(files["text_encoders"]), "--vae", str(files["vae"]),
+            "--max-vram", str(max_vram_gib), "--weight-residency-ttl", "600", "--cfg-scale", "1.0", "--flow-shift", "16"]
+
+
 def _aivis_command(d: Path, port: int) -> list:
     _require_dir("aivis", d)
     exe, sub = ("run.exe", "Windows-x64") if _is_win() else ("run", "Linux-x64")
@@ -240,6 +275,12 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
         spec.build_command = _ace_command
         spec.budget_env = ace_budget_env
         spec.env = lambda dd, p: {"ACESTEP_API_HOST": "127.0.0.1", "ACESTEP_API_PORT": str(p), **ace_gpu_env(smi_mib("total"))}
+    elif name == "sdcpp":
+        # ライト版の画像(docs/LITE.md): stable-diffusion.cpp + FLUX 3 Klein の GGUF。GPU に載せたままにせず、使わないと 600 秒で重みを返す
+        spec = make("FLUX 3 Klein(画像、ライト版)", 8643, health_path="/sdcpp/v1/capabilities", health_ok=lambda j: isinstance(j, dict),
+                    uses_gpu=True, can_unload=False, unload_path=None, reload_path=None, vram_need_mib=7000, startup_timeout_s=300)
+        spec.build_command = lambda dd: _sdcpp_command(dd, spec.port, sdcpp_max_vram_gib(smi_mib("total"), getattr(spec, "_budget_mib", None)))
+        spec.budget_env = lambda mib: setattr(spec, "_budget_mib", mib) or {}     # share の利用枠は環境変数ではなく --max-vram に渡す
     elif name == "aivis":
         spec = make("AivisSpeech(音声合成)", 10101, health_path="/version", health_ok=lambda j: True,
                     uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=180)
@@ -251,4 +292,4 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
 
 def all_specs(cfg: Settings = None) -> dict:
     cfg = cfg or default_settings
-    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis")}
+    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp")}

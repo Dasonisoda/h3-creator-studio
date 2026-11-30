@@ -231,6 +231,13 @@ EN = {
     "H3-Image と通信できません: {}": "Cannot reach H3-Image: {0}",
     "H3-Image が失敗を報告しました": "H3-Image reported a failure",
     "H3-Image の順番を待っています": "Waiting in H3-Image's queue",
+    # ライト版の画像(handlers/sdcpp.py、FLUX 3 Klein を stable-diffusion.cpp の sd-server で)
+    "参照画像 {}/{} を読んでいます": "Reading reference image {0}/{1}",
+    "FLUX 3(sd-server)がジョブを受け付けませんでした: {}": "FLUX 3 (sd-server) did not accept the job: {0}",
+    "FLUX 3(sd-server)が画像を返しませんでした": "FLUX 3 (sd-server) returned no image",
+    "FLUX 3(sd-server)と通信できません: {}": "Cannot reach FLUX 3 (sd-server): {0}",
+    "FLUX 3(sd-server)が失敗を報告しました: {}": "FLUX 3 (sd-server) reported a failure: {0}",
+    "FLUX 3 の順番を待っています": "Waiting in FLUX 3's queue",
     "生成中 {}%": "Generating {0}%",
     "生成中 {}/{}": "Generating {0}/{1}",          # H3 の denoising の段(handlers/h3.py の label + step/total)
     "生成が 30 分以内に終わりませんでした": "Generation did not finish within 30 minutes",
