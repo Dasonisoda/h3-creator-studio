@@ -327,7 +327,7 @@
   async function pickQuality() {
     try {
       const s = await fetch("/api/status", { headers: langHeaders() }).then((r) => r.json());
-      if (!qualityTouched) sh("quality").value = s.gpu && s.gpu.total_mib >= 16 * 1024 ? "standard" : "fast";
+      if (!qualityTouched) sh("quality").value = qualityForVram(s.gpu && s.gpu.total_mib);   // 16GB 以上は標準、10GB 未満(6〜8GB)は低 VRAM(512×288 など)、間は高速
     } catch (e) { /* GPU の様子が分からなければ高速のまま */ }
     renderSize();
   }

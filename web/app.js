@@ -155,6 +155,14 @@ function renderLanes(s) {
   $("lanes").replaceChildren(...items);
 }
 
+// MV・ショート動画の画質の既定を GPU の総 VRAM(MiB)から決める。6〜8GB の GPU で高速(768×448)を選ぶと共有メモリへ退避して遅くなる
+// (RTX 4060 8GB の実機で 768×448 の参照モードが 1 シーン 4〜5 分、退避 1.6GB)ので、10GB 未満は低 VRAM(512×288 など)にする。
+function qualityForVram(totalMib) {
+  if (!totalMib) return "fast";
+  if (totalMib >= 16 * 1024) return "standard";
+  return totalMib < 10 * 1024 ? "low" : "fast";
+}
+
 function render(s) {
   const gpu = s.gpu;
   if (gpu) setGauge("g-vram", gpu.used_mib, gpu.total_mib, `${gib(gpu.used_mib)} / ${gib(gpu.total_mib)} GiB`);
