@@ -1,7 +1,7 @@
 # ライト版(設計)
 
 > 2026-11-30 の設計。同日に実装(版 / sdcpp / acecpp / setup --lite / H3_PROFILE=lite。開発機で画像・音楽・動画の生成を確認)。
-> 未: Windows のビルド済みエンジン、別配布の zip、6〜8GB の実機。決めたこと: リポジトリは分けない(同じコード、部品の足し引き)/ 初心者がオプションを打たなくて済むように
+> 未: Windows の実機での確認、6〜8GB の GPU の実機。決めたこと: リポジトリは分けない(同じコード、部品の足し引き)/ 初心者がオプションを打たなくて済むように
 > setup が PC を見て既定を決める / ライト → フルは `setup` の追加実行だけ / 別配布は同じタグから zip を 2 つ作る。
 > 実測の記録は minimax-h3 の `docs/w4a8-file-streaming-20261130.md`、`~/flux3-gguf-bench/RESULTS.md`、`~/acestep-bench/RESULTS.md`。
 
@@ -61,9 +61,13 @@ H3_W4A8_GROUP_EXPERIMENT=1 H3_GROUP_STREAM=own H3_GROUP_STREAM_HOST=file H3_GROU
 H3_TE_PROJ=NicoLab28/ClipProj-MiniMax-H3 H3_TE_STREAM=1 H3_TE_DIET=1 H3_VIDEO_VAE_FP16=1 H3_VIDEO_VAE_DIR=<fp16 VAE> H3_TURBO_LORA=1
 H3_TURBO_LORA_FILE_BASE=<fl2v 4step> H3_TURBO_LORA_FILE=<ref2v 4step>`。実験用の名前(`H3_W4A8_GROUP_EXPERIMENT`)は級に入れるときに正式名にする。
 
-エンジンの実行ファイルの入手: Windows は上流のビルド済み(stable-diffusion.cpp のリリース、acestep.cpp の配布)を落とす。Linux は
-CUDA のビルドが要るので、このリポジトリのリリースに自前のビルドを添付する(要確認: GPU 世代ごとのビルド、CUDA ライブラリの同梱)。
-無ければ `cmake` でビルドする手順に落ちる(今日の手順: `-DSD_CUDA=ON`、`-DGGML_CUDA=ON`、`-DCMAKE_CUDA_ARCHITECTURES` を指定)。
+エンジンの実行ファイルの入手(`studio/lite_setup.py`):
+- Windows: ビルド済みを取得して `bin/` に置く。stable-diffusion.cpp は上流のリリース `master-1158-b3319c0`(開発機で試した版)の
+  CUDA 12 版 + CUDA 12 ランタイムの zip。acestep.cpp は GitHub にリリースが無く、作者の配布(serveurperso.com、2026-11-17 のビルド)から
+  exe と dll を取り、要求される CUDA 13 の cuBLAS は NVIDIA の PyPI の wheel(`nvidia-cublas` 13.10、zip)から dll を取り出す。
+  作者の配布には版の印が無いので取得日を `bin/source.txt` に残す(将来: このリポジトリの workflow で自前ビルドを添付する)。
+  ドライバが CUDA 13 に満たない PC では acestep.cpp は `ggml-vulkan.dll` に落ちる(遅いが動く)。Windows の実機では未確認。
+- Linux: `cmake` でソースからビルドする(git・cmake・CUDA Toolkit の nvcc が要る。`-DSD_CUDA=ON` / `-DGGML_CUDA=ON`、10 分前後)。
 
 ### 3. ジョブの変換役(handlers)
 

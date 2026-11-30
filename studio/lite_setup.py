@@ -70,6 +70,23 @@ H3_SMALL = {
     "NicoLab28/ClipProj-MiniMax-H3": ["mmh3-4b-ClipProj.safetensors"],
     "lightx2v/Minimax-h3-Turbo": ["minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors", "minimax_h3_ref2v_turbo_4step_v1.0_768p_bf16.safetensors"],
 }
+# Windows のビルド済み(2026-11-30 に確認)。zip / wheel から exe と dll を bin/ に取り出す。
+#   stable-diffusion.cpp: 上流のリリース(開発機で試した b3319c0 と同じ)。CUDA 12 のランタイム(cudart / cublas)は別の zip
+#   acestep.cpp: 作者の配布(GitHub にリリースが無い。版の印が無いので、取得した日付を source.txt に残す)。CUDA 13 の cuBLAS を
+#   要求するので NVIDIA の PyPI の wheel(zip)から dll を取り出す。ドライバが CUDA 13 に満たない PC では ggml-vulkan.dll に落ちる
+SDCPP_WIN_TAG = "master-1158-b3319c0"
+SDCPP_WIN_ZIPS = (
+    f"https://github.com/leejet/stable-diffusion.cpp/releases/download/{SDCPP_WIN_TAG}/sd-{SDCPP_WIN_TAG.split('-')[-1]}-bin-win-cuda12-x64.zip",
+    f"https://github.com/leejet/stable-diffusion.cpp/releases/download/{SDCPP_WIN_TAG}/cudart-sd-bin-win-cu12-x64.zip",
+)
+ACECPP_WIN_BASE = "https://www.serveurperso.com/temp/acestep.cpp-win64/build/Release/"
+ACECPP_WIN_FILES = ("ace-server.exe", "ggml.dll", "ggml-base.dll", "ggml-cuda.dll", "ggml-vulkan.dll", "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll",
+                    "ggml-cpu-sandybridge.dll", "ggml-cpu-haswell.dll", "ggml-cpu-skylakex.dll", "ggml-cpu-cannonlake.dll",
+                    "ggml-cpu-cascadelake.dll", "ggml-cpu-icelake.dll", "ggml-cpu-alderlake.dll")
+CUDA13_WHEELS = (
+    "https://files.pythonhosted.org/packages/12/39/e1b1b4adb8b171894d9a89035df0596d448cf73dc403802d24dbe30cc0be/nvidia_cublas-13.10.0.20-py3-none-win_amd64.whl",
+    "https://files.pythonhosted.org/packages/35/99/e07dd9565d2e0317c1a62ff39ae9fc0542c048f74bcfc777c8be97710347/nvidia_cuda_runtime-13.5.37-py3-none-win_amd64.whl",
+)
 FLUX_LICENSE_NOTE = (
     "FLUX 3 Klein の重みは Black Forest Labs の FLUX Kommunity License です(配布元が unsloth でもライセンスは同じ)。\n"
     "  非商用は可。年商 500 万ドル未満なら生成物の商用利用も可。モデルの再配布や商用の fine-tune は別。\n"
@@ -126,13 +143,63 @@ def write_toml_section(path: Path, section: str, entries: dict) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def extract_binaries(archive: Path, bin_dir: Path, suffixes=(".exe", ".dll"), keep=None) -> list:
+    """zip(wheel も zip)の中の exe / dll をフォルダ構造を捨てて bin_dir に取り出す。keep があればその名前だけ。取り出した名前を返す。"""
+    import zipfile
+
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    names = []
+    with zipfile.ZipFile(archive) as z:
+        for info in z.infolist():
+            leaf = Path(info.filename).name
+            if info.is_dir() or not leaf.lower().endswith(tuple(suffixes)) or (keep and leaf not in keep):
+                continue
+            with z.open(info) as src, open(bin_dir / leaf, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+            names.append(leaf)
+    return names
+
+
+def install_windows_binaries(name: str, d: Path, tools) -> None:
+    """Windows: ビルド済みを取得して bin/ に置く(sdcpp は上流の zip 2 つ、acecpp は作者の配布 + CUDA 13 の dll)。"""
+    bin_dir, tmp = d / "bin", d / "download"
+    tmp.mkdir(parents=True, exist_ok=True)
+    if name == "sdcpp":
+        for url in SDCPP_WIN_ZIPS:
+            archive = tmp / url.rsplit("/", 1)[1]
+            if not archive.is_file():
+                tools.say(f"  取得: {url}")
+                tools.download(url, archive)
+            got = extract_binaries(archive, bin_dir)
+            tools.say(f"  {archive.name}: {len(got)} 個の exe / dll を bin/ へ")
+        (d / "bin" / "source.txt").write_text(f"stable-diffusion.cpp {SDCPP_WIN_TAG} (upstream release)\n", encoding="utf-8")
+    else:
+        for leaf in ACECPP_WIN_FILES:
+            dest = bin_dir / leaf
+            if not dest.is_file():
+                tools.download(ACECPP_WIN_BASE + leaf, dest)
+        tools.say(f"  acestep.cpp の Windows 版 {len(ACECPP_WIN_FILES)} 個を bin/ へ({ACECPP_WIN_BASE})")
+        for url in CUDA13_WHEELS:
+            archive = tmp / url.rsplit("/", 1)[1]
+            if not archive.is_file():
+                tools.say(f"  取得: CUDA 13 のランタイム {archive.name}")
+                tools.download(url, archive)
+            got = extract_binaries(archive, bin_dir, suffixes=(".dll",))
+            tools.say(f"  {archive.name}: {len(got)} 個の dll を bin/ へ")
+        import time
+        (d / "bin" / "source.txt").write_text(f"acestep.cpp Windows build from {ACECPP_WIN_BASE} fetched {time.strftime('%Y-%m-%d')}\n"
+                                               "CUDA 13 runtime dlls from PyPI nvidia-cublas 13.10.0.20 / nvidia-cuda-runtime 13.5.37\n", encoding="utf-8")
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 def cpp_build_steps(name: str, d: Path, url: str, targets: list, extra_cmake: list, tools) -> list:
-    """Linux: git clone → cmake(CUDA)→ build。実行ファイルがあれば空。"""
+    """Linux: git clone → cmake(CUDA)→ build。Windows: ビルド済みを取得(その場で終わる)。実行ファイルがあれば空。"""
     exe = {"sdcpp": "src/build/bin/sd-server", "acecpp": "src/build/ace-server"}[name]
-    if (d / exe).is_file() or (d / "bin" / Path(exe).name).is_file():
+    if (d / exe).is_file() or (d / "bin" / Path(exe).name).is_file() or (d / "bin" / (Path(exe).name + ".exe")).is_file():
         return []
     if sys.platform == "win32":
-        raise RuntimeError(f"{name}: Windows のビルド済みの実行ファイルはまだ用意していません(docs/LITE.md)。")
+        install_windows_binaries(name, d, tools)
+        return []
     for tool in ("git", "cmake"):
         if shutil.which(tool) is None:
             raise RuntimeError(f"{name}: {tool} が見つかりません(sudo apt install {tool})")

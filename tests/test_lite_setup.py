@@ -40,6 +40,31 @@ class TomlSectionTest(unittest.TestCase):
             self.assertEqual(tomllib.loads(text)["edition"], {"lite": False, "image": "sdcpp"})
 
 
+class WindowsBinariesTest(unittest.TestCase):
+    def test_extract_binaries_flattens_and_filters(self):
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            archive = d / "x.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("sd-master/sd-server.exe", b"exe")
+                z.writestr("sd-master/ggml-cuda.dll", b"dll")
+                z.writestr("nvidia/cublas/bin/cublas64_13.dll", b"dll13")
+                z.writestr("sd-master/README.md", b"doc")
+                z.writestr("sd-master/sub/", b"")
+            got = lite_setup.extract_binaries(archive, d / "bin")
+            self.assertEqual(sorted(got), ["cublas64_13.dll", "ggml-cuda.dll", "sd-server.exe"])
+            self.assertEqual((d / "bin" / "cublas64_13.dll").read_bytes(), b"dll13")
+            self.assertFalse((d / "bin" / "README.md").exists())
+            self.assertEqual(lite_setup.extract_binaries(archive, d / "bin2", suffixes=(".dll",), keep=("ggml-cuda.dll",)), ["ggml-cuda.dll"])
+
+    def test_windows_sources_are_pinned(self):
+        self.assertTrue(all(lite_setup.SDCPP_WIN_TAG in u for u in lite_setup.SDCPP_WIN_ZIPS))
+        self.assertIn("ace-server.exe", lite_setup.ACECPP_WIN_FILES)
+        self.assertTrue(all(u.endswith("win_amd64.whl") for u in lite_setup.CUDA13_WHEELS))
+
+
 class BuildStepsTest(unittest.TestCase):
     def test_skips_when_binary_exists(self):
         with tempfile.TemporaryDirectory() as d:
