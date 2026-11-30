@@ -34,6 +34,11 @@ repo = "sdcpp"
 port = 8643
 enabled = true
 
+[components.acecpp]
+repo = "acecpp"
+port = 8653
+enabled = true
+
 # GPU の使い方。
 #   mode = "auto"      総 VRAM が 40GiB 以上なら share、それ未満なら exclusive(既定)
 #   mode = "exclusive" GPU に載せるエンジンは常に 1 つ。生成のたびに自動で載せ替える(12GB 級はこれ)

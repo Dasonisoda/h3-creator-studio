@@ -42,6 +42,7 @@ from .samples import SampleError
 from .scheduler import Scheduler
 from .short import ShortDirector, propose_narration
 from .handlers import ace as ace_handler
+from .handlers import acecpp as acecpp_handler
 from .handlers import upscale as upscale_handler
 from .songplan import SongPlanError, make_caption, make_plan
 from .tts import Tts, TtsError
@@ -357,10 +358,12 @@ async def api_music_caption(body: MusicIn):
 @app.get("/api/music/models")
 async def api_music_models():
     """ACE の DiT モデル一覧(読込済み・VRAM に載るか・既定)。ACE は起こさず、動いていなければ空の一覧を返す。"""
-    if "ace" not in app.state.sched.comps:          # studio.toml で ACE を無効にしている: 画面が落ちないよう、空の一覧で答える
+    name = edition.engine("music")                  # ライト版は acestep.cpp(GGUF の一覧)
+    if name not in app.state.sched.comps:           # studio.toml で ACE を無効にしている: 画面が落ちないよう、空の一覧で答える
         return {"models": [], "default_model": None, "note": "音楽のエンジン(ACE-Step)は無効になっています"}
-    spec = _comp("ace").spec
-    return await ace_handler.list_models(spec.base_url, app.state.jobs.ctx.transport)
+    spec = _comp(name).spec
+    lister = acecpp_handler.list_models if name == "acecpp" else ace_handler.list_models
+    return await lister(spec.base_url, app.state.jobs.ctx.transport)
 
 
 # ---- 音楽タブのジャンル(同梱の 12 と、自作。自作は名前から LLM で定義を作って台帳に保存する) ----

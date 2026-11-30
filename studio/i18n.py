@@ -275,6 +275,17 @@ EN = {
     "ACE-Step の LM で BPM と調を決めています(初回はモデルの読み込みで時間がかかります)":
         "ACE-Step's LM is choosing the BPM and key (the first time takes a while to load the model)",
     "ACE-Step と通信できません: {}": "Cannot reach ACE-Step: {0}",
+    # ライト版の音楽(handlers/acecpp.py、acestep.cpp の ace-server)
+    "ACE(acestep.cpp)が失敗を報告しました({})": "ACE (acestep.cpp) reported a failure ({0})",
+    "ACE(acestep.cpp)の結果に音声がありません": "ACE (acestep.cpp) returned no audio",
+    "ACE の LM が曲の構成を考えています": "ACE's LM is planning the song",
+    "ACE(acestep.cpp)の LM の結果が読めません": "Cannot read the result of ACE's LM (acestep.cpp)",
+    "ACE(acestep.cpp)の LM が結果を返しませんでした": "ACE's LM (acestep.cpp) returned nothing",
+    "ACE(acestep.cpp)の結果を取れませんでした: {}": "Could not fetch the result from ACE (acestep.cpp): {0}",
+    "ACE(acestep.cpp)が仕事を受け付けませんでした: {}": "ACE (acestep.cpp) did not accept the job: {0}",
+    "ACE(acestep.cpp)の返事が読めません": "Cannot read the reply from ACE (acestep.cpp)",
+    "ACE(acestep.cpp)と通信できません: {}": "Cannot reach ACE (acestep.cpp): {0}",
+    "ACE-Step で生成しています({}/{})": "Generating with ACE-Step ({0}/{1})",
     "ACE-Step が音声を返しませんでした": "ACE-Step returned no audio",
     "原因不明": "unknown cause",
     "ACE-Step が失敗を報告しました: {}": "ACE-Step reported a failure: {0}",

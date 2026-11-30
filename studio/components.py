@@ -137,6 +137,29 @@ def _sdcpp_command(d: Path, port: int, max_vram_gib: int) -> list:
             "--max-vram", str(max_vram_gib), "--weight-residency-ttl", "600", "--cfg-scale", "1.0", "--flow-shift", "16"]
 
 
+def acecpp_model_files(d: Path) -> dict:
+    """components/acecpp/models の GGUF を種類ごとに(名前の規則は acestep.cpp の registry と同じ)。"""
+    files = sorted(d.glob("models/*.gguf")) if (d / "models").is_dir() else []
+    name = lambda p: p.name.lower()
+    return {"lm": [p for p in files if "5hz-lm" in name(p)], "embedding": [p for p in files if "embedding" in name(p)],
+            "dit": [p for p in files if "acestep-v15" in name(p) and "lm" not in name(p)], "vae": [p for p in files if name(p).startswith("vae")]}
+
+
+def _acecpp_command(d: Path, port: int, keep_loaded: bool) -> list:
+    """acestep.cpp の ace-server(docs/LITE.md)。実行ファイルは bin/、無ければ自前ビルドの src/build/。
+    既定は使う部品だけ GPU に置く(VRAM 5.6GB)。keep_loaded は全部置いたまま(速いが VRAM 11GB)。"""
+    _require_dir("acecpp", d)
+    exe = "ace-server.exe" if _is_win() else "ace-server"
+    path = _find_first([d / "bin" / exe, d / "src" / "build" / exe, d / "src" / "build" / "Release" / exe])
+    if path is None:
+        raise ComponentNotInstalled("acecpp", f"{d} に {exe} がありません(bin/ か src/build/)。setup --lite を実行してください。")
+    missing = [k for k, v in acecpp_model_files(d).items() if not v]
+    if missing:
+        raise ComponentNotInstalled("acecpp", f"{d}/models に {', '.join(missing)} の GGUF がありません。setup --lite を実行してください。")
+    cmd = [str(path), "--models", str(d / "models"), "--host", "127.0.0.1", "--port", str(port)]
+    return cmd + (["--keep-loaded"] if keep_loaded else [])
+
+
 def _aivis_command(d: Path, port: int) -> list:
     _require_dir("aivis", d)
     exe, sub = ("run.exe", "Windows-x64") if _is_win() else ("run", "Linux-x64")
@@ -281,6 +304,13 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
                     uses_gpu=True, can_unload=False, unload_path=None, reload_path=None, vram_need_mib=7000, startup_timeout_s=300)
         spec.build_command = lambda dd: _sdcpp_command(dd, spec.port, sdcpp_max_vram_gib(smi_mib("total"), getattr(spec, "_budget_mib", None)))
         spec.budget_env = lambda mib: setattr(spec, "_budget_mib", mib) or {}     # share の利用枠は環境変数ではなく --max-vram に渡す
+    elif name == "acecpp":
+        # ライト版の音楽(docs/LITE.md): acestep.cpp + ACE-Step 1.5 の GGUF。VRAM 16GB 以上なら全部載せたまま(--keep-loaded)
+        spec = make("ACE-Step(音楽、ライト版 acestep.cpp)", 8653, health_path="/health",
+                    health_ok=lambda j: isinstance(j, dict) and j.get("status") == "ok",
+                    uses_gpu=True, can_unload=False, unload_path=None, reload_path=None, vram_need_mib=6000, startup_timeout_s=300)
+        spec.build_command = lambda dd: _acecpp_command(dd, spec.port, (getattr(spec, "_budget_mib", None) or smi_mib("total") or 0) >= 15 * 1024)
+        spec.budget_env = lambda mib: setattr(spec, "_budget_mib", mib) or {}
     elif name == "aivis":
         spec = make("AivisSpeech(音声合成)", 10101, health_path="/version", health_ok=lambda j: True,
                     uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=180)
@@ -292,4 +322,4 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
 
 def all_specs(cfg: Settings = None) -> dict:
     cfg = cfg or default_settings
-    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp")}
+    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp", "acecpp")}

@@ -48,7 +48,7 @@ class ConfigTest(unittest.TestCase):
         s = load_settings()
         self.assertEqual(s.gpu_mode, "auto")
         self.assertEqual({n: c["port"] for n, c in s.components.items()},
-                         {"h3": 8611, "h3image": 8633, "ace": 8001, "aivis": 10101, "sdcpp": 8643})
+                         {"h3": 8611, "h3image": 8633, "ace": 8001, "aivis": 10101, "sdcpp": 8643, "acecpp": 8653})
 
 
 if __name__ == "__main__":
