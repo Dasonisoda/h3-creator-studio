@@ -61,6 +61,7 @@ class WindowsBinariesTest(unittest.TestCase):
 
     def test_windows_sources_are_pinned(self):
         self.assertTrue(all(lite_setup.SDCPP_WIN_TAG in u for u in lite_setup.SDCPP_WIN_ZIPS))
+        self.assertEqual(lite_setup.SDCPP_WIN_ZIPS[0].rsplit("/", 1)[1], "sd-master-b3319c0-bin-win-cuda12-x64.zip")   # 上流の実際の名前
         self.assertIn("ace-server.exe", lite_setup.ACECPP_WIN_FILES)
         self.assertTrue(all(u.endswith("win_amd64.whl") for u in lite_setup.CUDA13_WHEELS))
 

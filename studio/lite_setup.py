@@ -76,7 +76,7 @@ H3_SMALL = {
 #   要求するので NVIDIA の PyPI の wheel(zip)から dll を取り出す。ドライバが CUDA 13 に満たない PC では ggml-vulkan.dll に落ちる
 SDCPP_WIN_TAG = "master-1158-b3319c0"
 SDCPP_WIN_ZIPS = (
-    f"https://github.com/leejet/stable-diffusion.cpp/releases/download/{SDCPP_WIN_TAG}/sd-{SDCPP_WIN_TAG.split('-')[-1]}-bin-win-cuda12-x64.zip",
+    f"https://github.com/leejet/stable-diffusion.cpp/releases/download/{SDCPP_WIN_TAG}/sd-master-{SDCPP_WIN_TAG.split('-')[-1]}-bin-win-cuda12-x64.zip",
     f"https://github.com/leejet/stable-diffusion.cpp/releases/download/{SDCPP_WIN_TAG}/cudart-sd-bin-win-cu12-x64.zip",
 )
 ACECPP_WIN_BASE = "https://www.serveurperso.com/temp/acestep.cpp-win64/build/Release/"
