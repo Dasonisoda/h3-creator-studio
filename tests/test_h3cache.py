@@ -263,7 +263,7 @@ class StateTest(unittest.TestCase, _CleanEnv):
         st = h3cache.ref_cache_state(self.cfg(), plat="win32")
         self.assertEqual(st, {"needed": True, "ready": False, "dir": str(self.h3),
                               "cache_dir": str(self.h3 / "models" / "prequant" / "transformer_ref_int8"),
-                              "command": f"cd {self.h3}; .\\venv\\Scripts\\python.exe scripts\\prepare_lowvram.py --ref"})
+                              "command": f"cd {self.h3}; .\\venv\\Scripts\\python.exe scripts\\prepare_lowvram.py --ref", "lite": False})
         make_cache(self.h3 / "models" / "prequant" / "transformer_ref_int8")
         self.assertEqual({k: v for k, v in h3cache.ref_cache_state(self.cfg(), plat="win32").items() if k in ("needed", "ready")},
                          {"needed": True, "ready": True})
@@ -440,3 +440,17 @@ class WebTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiteCacheTest(unittest.TestCase):
+    def test_lite_profile_looks_at_the_w4a8_caches(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "minimax-h3"
+            env = {"H3_PROFILE": "lite"}
+            self.assertEqual(h3cache.cache_status(d, env)["ref"], False)
+            touch(d / "models" / "prequant" / "transformer_ref_pruned_ck_w4a8" / "config.json")
+            self.assertFalse(h3cache.cache_status(d, env)["ref"])                       # safetensors が無い
+            touch(d / "models" / "prequant" / "transformer_ref_pruned_ck_w4a8" / "pruned_ck_w4a8_state.safetensors")
+            self.assertTrue(h3cache.cache_status(d, env)["ref"])                        # meta.json は要らない
+            self.assertFalse(h3cache.cache_status(d, {})["ref"])                        # フル版の見方では無い
+            self.assertIn("setup.bat --lite", str(h3cache.missing_message("x", lite=True)))

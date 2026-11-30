@@ -79,9 +79,29 @@ def cache_ready(d) -> bool:
     return (Path(d) / "config.json").is_file() and (Path(d) / "meta.json").is_file()
 
 
+LITE_BASE_CACHE, LITE_REF_CACHE = "transformer_base_pruned_ck_w4a8", "transformer_ref_pruned_ck_w4a8"   # ライト版(H3_PROFILE=lite)
+LITE_STATE = "pruned_ck_w4a8_state.safetensors"
+LITE_MISSING_TEMPLATE = ("MiniMax-H3 の参照モード用のキャッシュ(ライト版、transformer_ref_pruned_ck_w4a8、約 12.5GB)がありません。"
+                         "MV・参照画像を使うショート動画・動画タブの参照モードに要ります。スタジオを止めてから、"
+                         "setup.bat --lite(Linux は ./setup.sh --lite)を実行すると足せます(Kijai の公開済みの重み 11.8GB を取得して変換します)")
+
+
+def lite_profile(env: dict = None) -> bool:
+    """エンジンがライト版の級(H3_PROFILE=lite、docs/LITE.md)で動くか。キャッシュの名前と有無の見方が変わる。"""
+    env = os.environ if env is None else env
+    return str(env.get("H3_PROFILE") or "").strip().lower() == "lite"
+
+
+def lite_cache_ready(d) -> bool:
+    """ライト版のキャッシュ(scripts/convert_kijai_w4a8.py の出力): config.json と safetensors(meta.json は書かない)。"""
+    return (Path(d) / "config.json").is_file() and (Path(d) / LITE_STATE).is_file()
+
+
 def cache_status(h3_dir, env: dict = None) -> dict:
-    """{"base": 本体のキャッシュがあるか, "ref": 参照モード用があるか, "dir": 置き場所}。"""
+    """{"base": 本体のキャッシュがあるか, "ref": 参照モード用があるか, "dir": 置き場所}。ライト版は W4A8 のキャッシュを見る。"""
     d = prequant_dir(h3_dir, env)
+    if lite_profile(env):
+        return {"base": lite_cache_ready(d / LITE_BASE_CACHE), "ref": lite_cache_ready(d / LITE_REF_CACHE), "dir": d}
     return {"base": cache_ready(d / BASE_CACHE), "ref": cache_ready(d / REF_CACHE), "dir": d}
 
 
@@ -291,16 +311,22 @@ def ref_cache_state(cfg: Settings = None, plat: str = None) -> dict:
     cfg = cfg or config.settings
     d = cfg.component_dir(COMPONENT)
     env = engine_env(cfg)
+    if lite_profile(env):
+        # ライト版: 級が file で流す構成なので、参照用の W4A8 キャッシュ(safetensors)が要る。作り方は setup --lite
+        cache = prequant_dir(d, env) / LITE_REF_CACHE
+        needed = COMPONENT in cfg.component_names() and d.is_dir()
+        return {"needed": bool(needed), "ready": lite_cache_ready(cache), "dir": str(d), "cache_dir": str(cache),
+                "command": "setup --lite", "lite": True}
     cache = prequant_dir(d, env) / REF_CACHE
     needed = (COMPONENT in cfg.component_names() and d.is_dir() and has_prepare_script(d) and group_offload(env)
               and file_streaming(env, plat))
     return {"needed": bool(needed), "ready": cache_ready(cache), "dir": str(d), "cache_dir": str(cache),
-            "command": prepare_command(d, env, plat)}
+            "command": prepare_command(d, env, plat), "lite": False}
 
 
-def missing_message(command: str):
+def missing_message(command: str, lite: bool = False):
     """キャッシュが無いときの案内(画面・400・ジョブの失敗に出す。英訳は studio/i18n.py の EN)。"""
-    return msg(MISSING_TEMPLATE, command=command)
+    return msg(LITE_MISSING_TEMPLATE) if lite else msg(MISSING_TEMPLATE, command=command)
 
 
 def ref_cache_hint(st: dict, cfg: Settings = None):
@@ -309,7 +335,7 @@ def ref_cache_hint(st: dict, cfg: Settings = None):
     from . import storage
     if not (st["needed"] and not st["ready"]):
         return None
-    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"])
+    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False))
 
 
 def ref_cache_error(cfg: Settings = None) -> Optional[str]:

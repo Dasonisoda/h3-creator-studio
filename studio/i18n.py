@@ -481,6 +481,13 @@ EN = {
     "{}を入れられませんでした(終了コード {})。logs/{}-install.log を見てください": "Could not install {0} (exit code {1}). See logs/{2}-install.log",
     "{}の導入を始められません: {}": "Cannot start installing {0}: {1}",
     "拡大の道具({})": "the upscaling tool ({0})",
+    # ライト版の参照モード用のキャッシュ(h3cache.py LITE_MISSING_TEMPLATE)
+    "MiniMax-H3 の参照モード用のキャッシュ(ライト版、transformer_ref_pruned_ck_w4a8、約 12.5GB)がありません。"
+    "MV・参照画像を使うショート動画・動画タブの参照モードに要ります。スタジオを止めてから、"
+    "setup.bat --lite(Linux は ./setup.sh --lite)を実行すると足せます(Kijai の公開済みの重み 11.8GB を取得して変換します)":
+        "The MiniMax-H3 cache for the reference modes (Lite edition, transformer_ref_pruned_ck_w4a8, about 12.5GB) is missing. "
+        "Music videos, short videos with reference images and the Video tab's reference modes need it. Stop the studio, then run "
+        "setup.bat --lite (./setup.sh --lite on Linux) to add it (it fetches Kijai's published 11.8GB weights and converts them)",
     # 参照モード用の H3 のキャッシュ(h3cache.py。{} は作るコマンドで、訳さずにそのまま入る)
     "MiniMax-H3 の参照モード用のキャッシュ(transformer_ref_int8、約 32GB)がありません。MV・参照画像を使うショート動画・"
     "動画タブの参照モードに要ります。スタジオを止めてから、次を実行して作ってください(数時間。途中で止めると、作りかけの分は"
