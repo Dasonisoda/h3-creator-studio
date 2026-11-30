@@ -1,7 +1,9 @@
 # ライト版(設計)
 
 > 2026-11-30 の設計。同日に実装(版 / sdcpp / acecpp / setup --lite / H3_PROFILE=lite。開発機で画像・音楽・動画の生成を確認)。
-> 未: Windows の実機での確認、6〜8GB の GPU の実機。決めたこと: リポジトリは分けない(同じコード、部品の足し引き)/ 初心者がオプションを打たなくて済むように
+> 同日、Windows・RTX 4060 Laptop 6GB・CPU メモリ 16GB のクリーンインストールで通し: setup --lite(Kijai の変換・VAE の変換は Windows でも可、
+> VAE 58 秒)→ 画像 1024² 42 秒、音楽 30 秒の曲 15 秒、動画 512² 5 秒 2 分 47 秒(初回、投影 TE のキャッシュ作り込み)。
+> 未: MV(歌わせる)の通し、別配布 zip の実機確認。決めたこと: リポジトリは分けない(同じコード、部品の足し引き)/ 初心者がオプションを打たなくて済むように
 > setup が PC を見て既定を決める / ライト → フルは `setup` の追加実行だけ / 別配布は同じタグから zip を 2 つ作る。
 > 実測の記録は minimax-h3 の `docs/w4a8-file-streaming-20261130.md`、`~/flux3-gguf-bench/RESULTS.md`、`~/acestep-bench/RESULTS.md`。
 
