@@ -1,0 +1,25 @@
+# タグ(v1.2.3)を push したら、フル版とライト版の zip を作ってリリースに添付する(scripts/make_release.py、docs/LITE.md)。
+# 中身は同じコミット。ライト版は LITE の目印と README-LITE.md が足してあるだけ。
+name: release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  zips:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: zip を作る
+        run: python scripts/make_release.py --ref "${GITHUB_REF_NAME}" --out dist
+      - name: リリースに添付
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
