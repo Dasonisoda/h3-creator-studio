@@ -276,6 +276,10 @@ async function poll() {
   try {
     const s = await fetch("/api/status", { headers: langHeaders() }).then((r) => r.json());
     render(s);
+    if (s.edition && s.edition.app_name && document.title !== s.edition.app_name) {   // 版(ライト版なら「… Lite」)
+      document.title = s.edition.app_name;
+      $("brand-edition").textContent = s.edition.name === "lite" ? " Lite" : "";
+    }
     STORAGE.tick(s, !partsCollapsed);       // 重みの置き場所(/api/storage)は、使っているときか欄を開いているときだけ 10 秒おき(入れ直しの間は 2 秒おき)
     busy = s.busy || Object.values(s.lanes || {}).some((l) => (l.running_jobs || []).length || l.queued);     // 仕事が走っている間は 1 秒おき
     if (s.jobs_done_counter != null) {

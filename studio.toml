@@ -105,3 +105,7 @@ external_dir = ""
 hot_dir = ""
 hot_limit_gb = "auto"
 stage = "auto"
+
+# 版(studio/edition.py、docs/LITE.md)。目印ファイル LITE があればライト版。ここに lite = true と書いても同じ。
+#   image = "h3image" | "sdcpp"、music = "ace" | "acecpp": 画像・音楽を作る部品(書かなければ版の既定)
+[edition]

@@ -64,6 +64,7 @@ class Settings:
         self.upscale = {**UPSCALE_DEFAULTS, **data.get("upscale", {})}     # 編集タブの書き出しの AI 拡大(道具の置き場所・長辺の上限・RTX VSR の品質)
         # 外付け SSD に重みを置く設定(external_dir / hot_dir / hot_limit_gb / stage / placement)。読み方は studio/storage.py。無ければ今までどおり内蔵
         self.storage = dict(data.get("storage", {}))
+        self.edition = dict(data.get("edition", {}))     # 版(studio/edition.py): lite = true、image / music = 使う部品
 
     def component_names(self) -> list[str]:
         return [n for n, c in self.components.items() if c.get("enabled", True)]

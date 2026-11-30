@@ -12,3 +12,5 @@ __pycache__/
 # 配布版などのダウンロード途中のアーカイブ
 *.7z*
 _download/
+# ライト版の目印(setup --lite と別配布の zip が置く。docs/LITE.md)
+LITE

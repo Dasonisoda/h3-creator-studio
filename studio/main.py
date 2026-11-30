@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import angles, editclip, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import angles, edition, editclip, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, all_specs
 from . import __version__
@@ -117,7 +117,7 @@ async def lifespan(app: FastAPI):
     ledger.close()
 
 
-app = FastAPI(title="YUZU Creator Studio", version=__version__, lifespan=lifespan)
+app = FastAPI(title=edition.app_name(), version=__version__, lifespan=lifespan)
 
 
 def _comp(name: str):
@@ -136,7 +136,8 @@ def api_status():
             "jobs_done_counter": app.state.jobs.done_counter,
             "gpu_mode": sched.mode, "residents": sched.resident_status(), "lanes": app.state.jobs.lane_status(),
             "llm": app.state.llm.panel() if getattr(app.state, "llm", None) is not None else None,
-            "version": __version__}          # 同梱 LLM(llama-server)の状態。エンジンの欄に出す(止めるのは /api/llm/stop)
+            "version": __version__,          # 同梱 LLM(llama-server)の状態。エンジンの欄に出す(止めるのは /api/llm/stop)
+            "edition": edition.info()}       # 版(フル / ライト)と、画像・音楽を作る部品。画面の題名もこれで変わる
 
 
 @app.post("/api/components/{name}/{action}")
@@ -1443,7 +1444,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     url = studio_url(args.host, args.port)
     if args.open and running_studio(url):
-        print(f"YUZU Creator Studio は既に動いています。ブラウザで開きます / Already running, opening the browser: {url}", flush=True)
+        print(f"{edition.app_name()} は既に動いています。ブラウザで開きます / Already running, opening the browser: {url}", flush=True)
         webbrowser.open(url)
         sys.exit(0)
     if args.open:
