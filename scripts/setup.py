@@ -43,7 +43,7 @@ from typing import Callable, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from studio import h3cache, h3imgcache, storage  # noqa: E402
+from studio import edition, h3cache, h3imgcache, lite_setup, storage  # noqa: E402
 from studio.config import Settings, load_settings  # noqa: E402
 
 AIVIS_VERSION = "1.2.0"
@@ -1743,8 +1743,49 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--storage", default="", metavar="フォルダ|local",
                    help="モデルの重みを外付け SSD のフォルダ(倉庫)に入れる。local なら以後は内蔵に入れる(--only と組み合わせて、そのエンジンだけ入れ直す)")
     p.add_argument("--refresh-storage", action="store_true", help="倉庫の重みを書き直して、古いデータの読み出しの遅さを戻す(ほかは何もしない)")
+    p.add_argument("--lite", action="store_true", help="ライト版を入れる(docs/LITE.md。小さな重みと C++ のエンジン、約 55GB)。"
+                                                      "オプション無しでも、小さな PC には自動でライト版をすすめる")
+    p.add_argument("--full", action="store_true", help="フル版を入れる(ライト版をすすめられても聞かずに)")
+    p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
     return p.parse_args(argv)
+
+
+def _lite_tools():
+    import types
+    return types.SimpleNamespace(say=say, ask_yes=ask_yes, run_step=run_step, Step=Step, download=download,
+                                 git_clone=git_clone, write_local_env=write_local_env)
+
+
+def decide_lite(args: argparse.Namespace, cfg: Settings) -> bool:
+    """ライト版を入れるか(docs/LITE.md)。--lite / --full が無ければ、PC を見てすすめて 1 問だけ聞く。
+    --only や --storage など、部品を指定した実行はこれまでどおり(ライト版の判定はしない)。"""
+    if args.full:
+        return False
+    if args.lite:
+        return True
+    if args.only.strip() or args.storage.strip() or args.refresh_storage or args.shortcut:
+        return False
+    if edition.is_lite(cfg):
+        say("ライト版として設定されています(LITE の目印)。続きを進めます。フル版にするなら --full か setup --only h3image,ace")
+        return True
+    gpu = gpu_info()
+    try:
+        import psutil
+        ram = psutil.virtual_memory().total / 2**30
+    except Exception:  # noqa: BLE001
+        ram = None
+    try:
+        free = shutil.disk_usage(Path(cfg.root)).free / 2**30
+    except OSError:
+        free = None
+    rec, reason = lite_setup.recommend(gpu[1] if gpu else None, ram, free)
+    if rec == "lite":
+        say(f"この PC({reason})には、ライト版(小さな重みと C++ のエンジン、約 55GB)をおすすめします。")
+        say("  フル版(約 190GB。H3-Image と ACE-Step の Python 版)は、あとから setup --only h3image,ace で足せます。")
+        return ask_yes("ライト版を入れますか?(n でフル版)", default=True)
+    say(f"この PC({reason})にはフル版(約 190GB)を入れます。小さく始めるならライト版(約 55GB)も選べます。")
+    return not ask_yes("フル版を入れますか?(n でライト版)", default=True)
 
 
 def main(argv: list = None) -> int:
@@ -1775,6 +1816,11 @@ def _main(argv: list = None) -> int:
     if args.components_dir:
         cfg.components_dir = args.components_dir
         say(f"エンジンの取り込み先: {cfg.component_dir('h3').parent}(この場所を使い続けるなら studio.local.toml に components_dir = '...' を書いてください)")
+    lite = decide_lite(args, cfg)
+    if lite:
+        # ライト版: 動画のエンジンは venv だけここで作り(重みは lite_setup が入れる)、読み上げと同梱 LLM・MV の道具は今までどおり。
+        # 画像(sdcpp)と音楽(acecpp)の部品は lite_setup が入れる
+        args.only, args.no_models, args.llm = "h3,aivis", True, True
     enabled = [n for n in ORDER if n in cfg.component_names()]
     llm_only, only = split_llm(args.only)
     ups, rest = split_upscale(only)
@@ -1912,9 +1958,18 @@ def _main(argv: list = None) -> int:
             up_ok[method] = setup_upscale(cfg, method, accept_license=args.accept_nvidia_license)
             if not up_ok[method]:
                 return 1
+        if lite:
+            say("\n== ライト版の重みとエンジン ==")
+            tools = _lite_tools()
+            if not (lite_setup.install_h3_lite(cfg, tools, want_ref=not args.no_ref)
+                    and lite_setup.install_sdcpp(cfg, tools, accept_license=args.accept_flux_license)
+                    and lite_setup.install_acecpp(cfg, tools)):
+                return 1
     except KeyboardInterrupt:
         say("\n中断しました。setup をもう一度実行すると続きから進みます。")
         return 130
+    if lite:
+        lite_setup.finish(cfg, local_toml, _lite_tools())
 
     if local_targets and storage.external_root(cfg) is not None:
         # 内蔵に入れ直せた: 以後このエンジンは内蔵から起動する(管理役は「ローカルに入れ直す」の終わりに読み直す)
