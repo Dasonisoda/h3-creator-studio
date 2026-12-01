@@ -89,9 +89,11 @@ One 5-15 second clip with sound (for a whole song, use a music video).
      - people stand only where people can be: not on rails, between trains, in the road in front of a car, or in mid-air
      - doors, windows and paths lead somewhere plausible
    - Check the film: scenes are not all the same framing, the story beats asked for are actually there, no text in the picture.
+   - In a vertical project (aspect 9:16 or 4:5) check that no scene is a landscape picture turned 90° sideways (ground on the left or right edge). H3 does this when a tall frame is asked for a wide view; it happens most in scenery-only scenes.
 6. **Show the user** the final `output.file` and your notes. Ask which scenes to change.
 7. **Refine**:
    - `retry_scene index=N direction=...` changes one scene. The seed is kept, so the change comes from the direction.
+   - For a vertical project write the direction as a tall composition: foreground at the bottom, what rises behind it, sky or ceiling in the upper part; the camera looks along a street, a pier or a corridor, or tilts up. Never write "wide view", "panorama" or "skyline", never write "not rotated" / "not sideways" (H3 has no negative prompt and rotates anyway), and avoid "centered horizontally" / "above and behind". This fixes a scene that came out rotated.
    - To change several scenes, call `retry_scene ... render=false` for each (nothing renders yet), then `control_project action="resume"` once.
    - When it is done (`wait_for_project`), check it with `preview_scenes scenes=[N]` (`frames=8` if it has vehicles or large motion) before showing the user.
    - With no direction and no seed, you get a new take of the same direction.

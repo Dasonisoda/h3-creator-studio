@@ -166,6 +166,9 @@ FRAME_LLM_GUIDANCE = {
         "The output is a VERTICAL frame for mobile viewing (9:16 or 4:5). Keep the character "
         "horizontally centered. Place props, screens and scenery above, behind or around the "
         "character, never to one side in a way that pushes the character toward the frame edge. "
+        "Write every scene as a TALL picture: what is in the foreground at the bottom, what rises behind it "
+        "(buildings, hills, trees), and the sky or ceiling in the upper part; the camera looks along a street, "
+        "a pier or a corridor into the depth, or tilts up. Never write a wide view, a panorama or a skyline. "
     ),
     "square": (
         "The output is a SQUARE 1:1 frame. Keep the character centered; keep props and scenery "
@@ -208,11 +211,14 @@ def scrub_overlay_text(text: str) -> str:
 
 
 # [Shot 1] の冒頭に置く構図文。H3 は文頭の指示が最も効く。横長は LLM の構図に任せる。
+# 縦長の文に「centered horizontally」「arranged above and behind」のような位置関係の語があると、広い場面(街並み・港)で H3 が横長の絵を
+# 90° 回して詰め込む(2026-12-01、448×768 の t2va / ref2va で再現。seed 2 つとも。参照画像の向きや panoramic などの語は原因でなく、
+# この前置きだけで回った)。「Portrait 9:16 frame for mobile viewing」と「in the middle of the picture」「rising behind」の言い方なら回らない。
+# 「回転しない」と書くのは逆効果(否定の文でも回る。H3 に negative prompt は無い)。
 FRAME_SHOT_PREFIX = {
     "portrait": (
-        "Vertical frame composition: <Subject 1> is centered horizontally, with the head and "
-        "shoulders in the upper-middle of the frame and the background arranged above and behind "
-        "the subject. "
+        "Portrait 9:16 frame for mobile viewing: <Subject 1> is in the middle of the picture, facing the camera, "
+        "the scene rising behind the subject. "
     ),
     "square": "Square frame composition: <Subject 1> is centered in the frame. ",
     "landscape": "",
@@ -221,8 +227,8 @@ FRAME_SHOT_PREFIX = {
 FRAME_SHOT_PREFIX_NON_SINGING = {
     **FRAME_SHOT_PREFIX,
     "portrait": (
-        "Vertical frame composition: <Subject 1> stays horizontally centered, with the scenery arranged above, "
-        "below and behind the subject. "
+        "Portrait 9:16 frame for mobile viewing: <Subject 1> is in the middle of the picture, the scene rising behind "
+        "and around the subject. "
     ),
 }
 

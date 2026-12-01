@@ -491,6 +491,9 @@ Each scene row shows the time, length, a **Vocal** (歌唱) or **Instrumental** 
 - State clearly what you don't want (microphones, stages, subtitles, etc.).
 - Start with a 30-second song at **Fast** or **Low VRAM**, then raise the quality if you like it.
 - **Retry** only the scenes you don't like. It's faster than remaking everything.
+- **If a wide scene comes out rotated 90° in a vertical (9:16, 4:5) video, change how the direction is written.** Asked for a wide view, a panorama or a skyline on a tall canvas, H3 sometimes draws a landscape picture turned sideways (experiment of 2026-12-01, [docs/portrait-rotation-20261201.md](portrait-rotation-20261201.md)).
+  Write the direction as a tall composition: what is in the foreground, what rises behind and above it, and the sky or ceiling in the upper part ("looking down the street into the distance", "the sea beyond the end of the pier", "looking up").
+  Do not write "not rotated" or "not sideways" (it rotates even when negated; H3 has no negative prompt), and avoid spatial phrases like "centered horizontally" or "above and behind" (the supervisor removed them from its own prefix).
 
 ### Time estimates
 
@@ -582,6 +585,7 @@ Same as the Music Video tab. Pause / Resume / Cancel, per-scene **Retry** and **
   To get Japanese, or to keep one language throughout, write dialogue even if it is short (the same reason the Video tab says to make a voice and use it as a
   reference for clear speech). Conversely, if you want a Chinese or English drama feel, writing the story in that language pushes H3 that way.
 - Longer videos take more time. Try 30–60 seconds at Fast first.
+- **If a wide scenery shot comes out rotated 90° in a vertical video**, see the vertical-composition note in the Music Video tab's Tips (scenery-only scenes are the most prone; write the story and directions tall: "down the street into the distance", "the sea beyond the pier").
 
 ### Time estimates
 

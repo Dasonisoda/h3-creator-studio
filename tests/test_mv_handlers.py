@@ -589,7 +589,7 @@ class ScriptTest(HandlerBase):
         base = int(hashlib.sha256(b"proj1").hexdigest()[:8], 16)           # seed 未指定なら、制作の ID から決める(同じ制作は毎回同じ)
         self.assertEqual([s["seed"] for s in proj["scenes"]], [mvclip.scene_seed(base, i) for i in (1, 2, 3)])
         self.assertIn("VERTICAL frame", self.chat.calls[1])
-        self.assertIn("Vertical frame composition", proj["scenes"][0]["prompt"])
+        self.assertIn("Portrait 9:16 frame", proj["scenes"][0]["prompt"])
         self.assertIn("visible in the image", proj["scenes"][0]["prompt"])       # 人物の説明が無い: 中立の文
 
     async def test_failures_become_job_failed(self):

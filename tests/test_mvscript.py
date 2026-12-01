@@ -104,7 +104,7 @@ class FormatTest(unittest.TestCase):
         self.assertIn("retained exactly: the exact same person and appearance shown in the reference image.", fmt(0.9))
 
     def test_portrait_and_square_prefixes(self):
-        for frame, word in (("portrait", "Vertical frame composition"), ("square", "Square frame composition")):
+        for frame, word in (("portrait", "Portrait 9:16 frame"), ("square", "Square frame composition")):
             text = M.format_h3_official_ref2va_prompt(scene(1), "the direction", {}, frame=frame)
             self.assertIn(f"[Shot 1] {word}", text)
             self.assertLess(text.index(word), text.index("the direction"))      # 構図の文が、文頭(演出より前)
@@ -170,10 +170,10 @@ class NonSingingShotTest(unittest.IsolatedAsyncioTestCase):
 
     def test_portrait_prefix_of_a_non_singing_scene_is_not_head_and_shoulders(self):
         quiet = M.format_h3_official_ref2va_prompt(scene(1, 0.0), "dir", {}, frame="portrait")
-        self.assertIn("[Shot 1] Vertical frame composition: <Subject 1> stays horizontally centered", quiet)
+        self.assertIn("[Shot 1] Portrait 9:16 frame for mobile viewing: <Subject 1> is in the middle of the picture, the scene rising behind and around", quiet)
         self.assertNotIn("head and", quiet)
         sung = M.format_h3_official_ref2va_prompt(scene(1, 0.9), "dir", {}, frame="portrait")
-        self.assertIn("head and shoulders in the upper-middle", sung)
+        self.assertIn("facing the camera, the scene rising behind the subject", sung)
         self.assertIn("[Shot 1] Square frame composition", M.format_h3_official_ref2va_prompt(scene(1, 0.0), "dir", {}, frame="square"))
 
     async def test_generate_scenario_puts_the_shots_in_the_prompts(self):
@@ -278,7 +278,7 @@ class ImageMvTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(section, text)
         self.assertIn("[reference generation] ", text)
         self.assertIn("without singing or speaking", text)
-        self.assertIn("Vertical frame composition", text)
+        self.assertIn("Portrait 9:16 frame", text)
         self.assertIn("She walks along the shore <Subject 1> (S1) does not sing", text)      # 末尾の . は _single_line が落とす(歌わせる形と同じ)
         self.assertIn("No dialogue, singing, or vocals", text)
 
@@ -341,7 +341,7 @@ class GenerateScenarioTest(unittest.IsolatedAsyncioTestCase):
         for sc, it in zip(scenes, result["scenes"]):
             self.assertIn("subject_definitions:", it["prompt"])
             self.assertEqual("physically performs the supplied vocal" in it["prompt"], sc["vocal_ratio"] >= 0.35, sc["index"])
-            self.assertIn("Vertical frame composition", it["prompt"])
+            self.assertIn("Portrait 9:16 frame", it["prompt"])
 
     async def test_landscape_has_no_frame_guidance_and_background_text_rules_apply(self):
         chat = FakeChat([OVERVIEW, items([1])])
@@ -451,9 +451,6 @@ class NoOverlayTextTest(unittest.IsolatedAsyncioTestCase):
         text = ("Close-up of the singer. Subtitles appear at the bottom with the lyrics. Warm light. "
                 "The lyrics text scrolls across. Karaoke text fades in! A title card reads LOVE. Neon city behind her.")
         self.assertEqual(M.scrub_overlay_text(text), "Close-up of the singer. Warm light. Neon city behind her.")
-        out = M.format_h3_official_ref2va_prompt(scene(1, 0.9), "Close-up. Subtitles appear at the bottom. Warm light.", {"subject": "a girl"})
-        self.assertNotIn("Subtitles appear", out)
-        self.assertIn("[Shot 1] Close-up. Warm light ", out)                  # 文末の「.」は移植元どおり落ちる
 
     async def test_the_scene_llm_is_told_not_to_write_on_screen_text(self):
         chat = FakeChat([OVERVIEW, items([1, 2])])

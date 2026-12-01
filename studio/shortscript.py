@@ -35,10 +35,12 @@ TIMELINES = ("speech", "music", "free")
 ROLE_PERSON, ROLE_SCENERY = "person", "scenery"
 DESC_MAX = 400                       # LLM に見せる・プロンプトに入れる画像の説明の長さ(画像のプロンプトは長いことがある)
 
-# 参照(人物)のいないシーンの構図文。mvscript の FRAME_SHOT_PREFIX は「<Subject 1> の頭と肩」の文なので、景色・物だけのカットには使えない
+# 参照(人物)のいないシーンの構図文。mvscript の FRAME_SHOT_PREFIX は「<Subject 1> の頭と肩」の文なので、景色・物だけのカットには使えない。
+# 縦長は何も足さない: 景色だけのシーンに構図の前置き(従来の「centered horizontally … above and behind」も、人物用に直した
+# 「in the middle of the picture …」も)を付けると、景色の参照画像を使う ref2va で H3 が横長の絵を 90° 回す(2026-12-01、港の景色で
+# seed 2 つとも。前置き無しなら t2va・ref2va とも直立)。縦の構図は演出の文で書く(mvscript.FRAME_LLM_GUIDANCE の景色の規則)。
 FRAME_SHOT_PREFIX_NO_PERSON = {
-    "portrait": ("Vertical frame composition: the main subject of the scene is centered horizontally, with the "
-                 "background arranged above and behind it. "),
+    "portrait": "",
     "square": "Square frame composition: the main subject of the scene is centered in the frame. ",
     "landscape": "",
 }

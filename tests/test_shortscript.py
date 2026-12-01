@@ -367,7 +367,7 @@ class GenerateScenarioTest(unittest.IsolatedAsyncioTestCase):
         batch = chat.calls[0]["user"]
         self.assertIn("VERTICAL frame", batch)
         self.assertIn("the scene contains no readable letters or words", batch)
-        self.assertIn("Vertical frame composition: <Subject 1> is centered horizontally", result["scenes"][0]["prompt"])
+        self.assertIn("Portrait 9:16 frame for mobile viewing: <Subject 1> is in the middle of the picture", result["scenes"][0]["prompt"])
         self.assertIn(S.FRAME_SHOT_PREFIX_NO_PERSON["portrait"], result["scenes"][1]["prompt"])       # 人物のいないカットは中立の構図文
         self.assertNotIn("head and shoulders", result["scenes"][1]["prompt"])
 
@@ -394,7 +394,7 @@ class FormatTest(unittest.TestCase):
             self.assertTrue(text.endswith("non_diegetic_music: N/A"))
         self.assertIn("natural ambience and sound effects", self.fmt([], timeline="free").lower())
         self.assertIn("No dialogue, singing, or vocals", self.fmt([], timeline="music"))
-        self.assertIn("Vertical frame composition: the main subject", self.fmt([], frame="portrait"))
+        self.assertNotIn("frame", self.fmt([], frame="portrait").split("[Shot 1]")[1][:60])      # 景色だけの縦長は構図の前置きを付けない(回転するため)
         self.assertIn("[Shot 1] Cinematic", self.fmt([], frame="landscape"))
 
     def test_person_with_speech(self):
@@ -409,7 +409,7 @@ class FormatTest(unittest.TestCase):
         self.assertIn("speaks the supplied narration naturally", text)
         self.assertIn("synchronization with <Audio 1>. The spoken content comes only from <Audio 1>.", text)
         self.assertIn("the spoken narration comes only from <Audio 1>", text)
-        self.assertIn("[Shot 1] Vertical frame composition: <Subject 1> is centered horizontally", text)
+        self.assertIn("[Shot 1] Portrait 9:16 frame for mobile viewing: <Subject 1> is in the middle of the picture", text)
         self.assertIn(M.NO_OVERLAY_TEXT, text)
         self.assertIn("No text overlay.", text)
         self.assertNotIn("Picture 2", text)
@@ -444,7 +444,7 @@ class FormatTest(unittest.TestCase):
         late = self.fmt([2, 0], timeline="free", frame="portrait")
         self.assertIn("<Subject 1> is the location or object shown in <Picture 1>", late)
         self.assertIn("<Subject 2> is the exact character shown in <Picture 2>", late)
-        self.assertIn("<Subject 2> is centered horizontally", late)
+        self.assertIn("<Subject 2> is in the middle of the picture", late)
         self.assertNotIn("<Subject 1> is centered", late)
 
     def test_scenery_only(self):
