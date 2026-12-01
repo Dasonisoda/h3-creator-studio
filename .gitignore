@@ -15,3 +15,5 @@ _download/
 # ライト版の目印(setup --lite と別配布の zip が置く。docs/LITE.md)
 LITE
 dist/
+# 非公開のメモ(公開リポジトリに入れない)
+private/
