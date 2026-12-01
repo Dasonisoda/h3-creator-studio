@@ -68,7 +68,7 @@ class McpServerTest(unittest.TestCase):
         server = ms.build_server()
         tools = asyncio.run(server.list_tools())
         self.assertEqual([t.name for t in tools], [f.__name__ for f in ms.TOOLS])
-        self.assertEqual(len(tools), 19)
+        self.assertEqual(len(tools), 23)
         self.assertTrue(all(t.description for t in tools))
         self.assertIn("retry_scene", server.instructions)
         gen = next(t for t in tools if t.name == "generate_image")
@@ -225,9 +225,41 @@ class McpServerTest(unittest.TestCase):
                   ("POST", "/api/mv/p1/reassemble"): {"id": "p1", "state": "running"}})
         v = asyncio.run(ms.retry_scene("s1", 3, kind="short_video", direction="slower camera"))
         self.assertEqual(v, {"project_id": "s1", "state": "running"})
-        self.assertEqual(self.studio.calls[0][2], {"direction": "slower camera", "prompt": None, "seed": None})
+        self.assertEqual(self.studio.calls[0][2], {"direction": "slower camera", "prompt": None, "seed": None, "render": True})
         asyncio.run(ms.control_project("p1", " Reassemble "))
         self.assertEqual(self.studio.calls[1][:2], ("POST", "/api/mv/p1/reassemble"))
+        asyncio.run(ms.retry_scene("s1", 3, kind="short", direction="closer", render=False))      # 直すだけ(生成は resume で)
+        self.assertEqual(self.studio.calls[2][2]["render"], False)
+
+    def test_cancel_job_and_delete_media(self):
+        self.use({("POST", "/api/jobs/j1/cancel"): {"id": "j1", "kind": "h3.t2va", "status": "cancelled", "message": "中止しました"},
+                  ("POST", "/api/gallery/delete"): {"deleted": ["a"], "missing": ["b"], "refused": [{"id": "c", "reason": "MV が使っています"}]}})
+        self.assertEqual(asyncio.run(ms.cancel_job("j1"))["status"], "cancelled")
+        v = asyncio.run(ms.delete_media(["a", "b", "c"]))
+        self.assertEqual((v["deleted"], v["refused"][0]["id"]), (["a"], "c"))
+        self.assertEqual(self.studio.calls[1][2], {"ids": ["a", "b", "c"]})
+        with self.assertRaises(ms.StudioError):
+            asyncio.run(ms.delete_media([]))
+        with self.assertRaises(ms.StudioError):
+            asyncio.run(ms.delete_media(["x"] * (ms.DELETE_MAX + 1)))
+
+    def test_generate_speech_picks_the_voice(self):
+        voices = [{"style_id": 888753760, "label": "Anneli / ノーマル"}, {"style_id": 888753761, "label": "Anneli / 通常"},
+                  {"style_id": 1, "label": "Mori / 元気"}]
+        rec = {"id": "t1", "kind": "audio", "tab": "video", "filename": "こんにちは.wav", "url": "/outputs/audio/t1.wav",
+               "duration_s": 1.2, "params": {"text": "こんにちは"}}
+        self.use({("GET", "/api/tts/speakers"): voices, ("POST", "/api/tts"): rec})
+        self.assertEqual(asyncio.run(ms.list_speakers()), voices)
+        v = asyncio.run(ms.generate_speech("こんにちは"))
+        self.assertEqual((v["id"], v["speaker"], v["text"]), ("t1", "Anneli / ノーマル", "こんにちは"))
+        self.assertEqual(self.studio.calls[-1][2], {"text": "こんにちは", "style_id": 888753760, "speed": 1.0})
+        asyncio.run(ms.generate_speech("やあ", speaker="mori", speed=1.2))
+        self.assertEqual(self.studio.calls[-1][2]["style_id"], 1)
+        asyncio.run(ms.generate_speech("やあ", speaker="888753761"))
+        self.assertEqual(self.studio.calls[-1][2]["style_id"], 888753761)
+        with self.assertRaises(ms.StudioError) as cm:
+            asyncio.run(ms.generate_speech("やあ", speaker="nobody"))
+        self.assertIn("Mori / 元気", str(cm.exception))
 
     def test_whole_prompt_edits_are_checked_against_the_official_form(self):
         original = ("subject_definitions:\n<Subject 1> is the exact character shown in <Picture 1>: a girl.\n<Audio 1> is the vocal.\n\n"
@@ -243,7 +275,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual([c[:2] for c in self.studio.calls], [("GET", "/api/mv/p1")])          # 送らない
         ok = original.replace("She sings.", "She sings softly under the lanterns.")
         asyncio.run(ms.retry_scene("p1", 1, prompt=ok))
-        self.assertEqual(self.studio.calls[-1][:3], ("POST", "/api/mv/p1/scenes/1/retry", {"direction": None, "prompt": ok, "seed": None}))
+        self.assertEqual(self.studio.calls[-1][:3], ("POST", "/api/mv/p1/scenes/1/retry", {"direction": None, "prompt": ok, "seed": None, "render": True}))
         r = self.run_tool("retry_scene", {"project_id": "p1", "index": 1, "prompt": ok, "direction": "x"})
         self.assertIn("either direction or prompt", r.content[0].text)
 

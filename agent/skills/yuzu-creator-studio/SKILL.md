@@ -92,6 +92,7 @@ One 5-15 second clip with sound (for a whole song, use a music video).
 6. **Show the user** the final `output.file` and your notes. Ask which scenes to change.
 7. **Refine**:
    - `retry_scene index=N direction=...` changes one scene. The seed is kept, so the change comes from the direction.
+   - To change several scenes, call `retry_scene ... render=false` for each (nothing renders yet), then `control_project action="resume"` once.
    - When it is done (`wait_for_project`), check it with `preview_scenes scenes=[N]` (`frames=8` if it has vehicles or large motion) before showing the user.
    - With no direction and no seed, you get a new take of the same direction.
    - When every scene is done, the video is reassembled automatically. Earlier versions stay in the gallery.

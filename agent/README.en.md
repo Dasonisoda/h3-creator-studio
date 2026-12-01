@@ -76,22 +76,40 @@ If `mcp` is not installed, the server stops and the agent's MCP log shows the co
 | Tool | What it does |
 |---|---|
 | `studio_status` | Version, GPU and memory use, engine states, running / waiting jobs |
-| `list_media` / `upload_media` | List the gallery (ids and the local file paths) / add a file from the PC to the gallery |
+| `list_media` / `upload_media` / `delete_media` | List the gallery (ids and the local file paths) / add a file from the PC to the gallery / delete gallery items (with their files; there is no trash; items in use are kept with the reason) |
 | `enhance_prompt` | Rewrites a short idea into a prompt with the engine's official rules (images: MiniMax-H3-Image's rules, videos: the official h3-prompt-writing; same as Enhance in the UI) |
 | `generate_image` | An image (MiniMax-H3-Image; with reference image ids it edits). Also returns the image itself, so the agent can look at it |
 | `generate_video` | One 5-15 second clip (MiniMax-H3; from text / from first and last frames / from references). Also returns 4 frames |
 | `generate_music` | A song (ACE-Step; a theme is enough, the LLM writes the lyrics and caption). Returns the lyrics, caption, BPM and key used |
 | `listen_song` | The bundled LLM listens to a song and reports language, genre, mood, instruments, vocal and tempo (agents cannot hear; not a lyrics transcription) |
-| `get_job` | State of an image, video or music job |
+| `list_speakers` / `generate_speech` | List the text-to-speech voices / read a text aloud and add the audio to the gallery (AivisSpeech; as a reference audio for a video or as narration material) |
+| `get_job` / `cancel_job` | State of an image, video, music or speech job / cancel it |
 | `create_music_video` / `create_short_video` | Start a Music Video / Short Video project |
 | `preview_scenes` | Returns one image with 4 frames from each scene of a project (so the agent can look at the result; `frames` up to 8 for scenes with vehicles or large motion; uses ffmpeg) |
 | `list_projects` / `get_project` / `wait_for_project` | List projects / show one (`include_prompts` adds each scene's direction) / wait until it finishes |
-| `retry_scene` | Re-render one scene (with a new direction for that scene, or a new seed; the supervisor rebuilds the official prompt around the direction); the video is reassembled automatically when all scenes are done |
+| `retry_scene` | Re-render one scene (with a new direction for that scene, or a new seed; the supervisor rebuilds the official prompt around the direction); the video is reassembled automatically when all scenes are done. `render=false` only saves the change, so several scenes can be edited and then rendered together with `control_project resume` |
 | `list_scene_takes` | List saved takes and the active take for one MV or short scene. Pass one or two IDs in `preview_ids` to compare their frames |
 | `select_scene_take` | Select a saved take without regeneration. If all scenes are ready, the project reassembles |
 | `control_project` | Pause, resume, cancel or reassemble |
 
 Example instruction: "Make a 16:9 music video from the newest song in the gallery and the image of the woman in the cafe. When it is done, redo only scene 3 with a slower camera."
+
+### What you want → which tool
+
+Features that other AIs evaluating this MCP tend to report as missing. The tool names are the ones in the table above (no aliases).
+
+| What you want | Tool |
+|---|---|
+| A short video from a story | `create_short_video` |
+| List projects / project status | `list_projects` / `get_project` / `wait_for_project` |
+| List scenes and see them | `get_project include_prompts=true` (each scene's direction) / `preview_scenes` (frames) / `list_scene_takes` (takes) |
+| Regenerate a scene | `retry_scene` (a new seed gives another take) / `select_scene_take` (go back to an earlier take) |
+| Edit a scene's prompt | `retry_scene direction=...` (renders at once) / `retry_scene direction=... render=false` (saves only; then `control_project resume` renders all edited scenes) |
+| Render / pause / resume / cancel a project | `control_project` (reassemble / pause / resume / cancel; assembly is automatic once every scene is done) |
+| Stop a single generation / remove failed attempts | `cancel_job` / `delete_media` |
+| Text-to-speech | `generate_speech` (voices: `list_speakers`); for a narrated video use `create_short_video narration=...` |
+| Continue a video | `generate_video mode="fl2va" first_image_id=...` (after `upload_media` of the previous clip's last frame) |
+| Editing (cut, join, AI upscale) | No tool. Edit with ffmpeg and `upload_media`; upscale from the gallery in the UI |
 
 ## A guide for agents (skill)
 

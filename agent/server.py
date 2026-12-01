@@ -46,6 +46,7 @@ PREVIEW_LABEL_PX = 24
 PREVIEW_IMAGE_PX = 768         # 生成した画像を見せるときの長辺(px)
 PREVIEW_MAX_OUTPUTS = 4        # 1 つのジョブで見せる生成物の数
 VIDEO_MODES = ("t2va", "fl2va", "ref2va")
+DELETE_MAX = 100               # delete_media で一度に消せる数(間違いの被害を抑える。画面は 500)
 log = logging.getLogger("studio.mcp")
 NOT_RUNNING = ("YUZU Creator Studio is not running at {url}. Start it first (Windows: the desktop icon or run.bat; Linux: ./run.sh). "
                "/ スタジオが起動していません。先に起動してください")
@@ -53,7 +54,8 @@ NOT_RUNNING = ("YUZU Creator Studio is not running at {url}. Start it first (Win
 INSTRUCTIONS = """Operate YUZU Creator Studio, a local app that makes images (MiniMax-H3-Image), videos and lip-synced music videos (MiniMax-H3),
 music (ACE-Step), narrated short videos and simple edits on the user's own GPU.
 
-Single pieces: generate_image (MiniMax-H3-Image), generate_video (one 5-15 s MiniMax-H3 clip), generate_music (ACE-Step).
+Single pieces: generate_image (MiniMax-H3-Image), generate_video (one 5-15 s MiniMax-H3 clip), generate_music (ACE-Step),
+generate_speech (AivisSpeech text-to-speech). cancel_job stops one of these; delete_media removes gallery items (permanently).
 enhance_prompt rewrites a short idea into MiniMax's official prompt form for images or videos; show the user the result first.
 Finished images and videos come back as pictures you can look at; songs cannot be heard, so use listen_song to check one.
 There are no editing tools: to trim or join, edit the files yourself (for example with ffmpeg) into new files, never overwriting the
@@ -66,7 +68,7 @@ start the work, tell the user, and check back with wait_for_project / get_projec
 Before calling a video done, look at it with preview_scenes (frames of every scene) and check it.
 The human stays in charge of taste: show the user the result (file paths are local files they can open), and when they want changes,
 use retry_scene with a new direction for that scene (get_project include_prompts=true shows each scene's direction) rather than
-starting over. The studio wraps a direction in MiniMax's official H3 prompt format (the h3-prompt-writing skill in
+starting over; to change several scenes, pass render=false to each and then control_project action="resume" once. The studio wraps a direction in MiniMax's official H3 prompt format (the h3-prompt-writing skill in
 github.com/MiniMax-AI/MiniMax-H3) and keeps its lip-sync / closed-mouth rules, so write only what is seen, in concrete English.
 Messages from the studio are in Japanese unless YCS_LANG=en."""
 
@@ -356,9 +358,53 @@ async def generate_music(theme: str = "", lyrics: str = "", caption: str = "", g
 
 
 async def get_job(job_id: str, wait_s: int = 0) -> list[Union[str, Image]]:
-    """Check a job started by generate_image / generate_video / generate_music (optionally waiting up to wait_s seconds).
-    A finished image or video comes back as a picture too."""
+    """Check a job started by generate_image / generate_video / generate_music / generate_speech (optionally waiting up to
+    wait_s seconds). A finished image or video comes back as a picture too."""
     return await _wait_job(job_id, wait_s)
+
+
+async def cancel_job(job_id: str) -> dict:
+    """Cancel a running or waiting job started by generate_image / generate_video / generate_music (for a music video or
+    short video project use control_project action="cancel"). Returns the job's state (cancelling takes a moment)."""
+    return job_view(await client.call("POST", f"/api/jobs/{job_id}/cancel"))
+
+
+async def delete_media(ids: list[str]) -> dict:
+    """Delete gallery items (ids from list_media or from a job's outputs) permanently, with their files: there is no trash.
+    Only delete what the user asked to remove or your own failed attempts the user does not want. Items still used by a
+    running job, a music video / short video project or an edit project are kept, with the reason under "refused"."""
+    ids = [str(i) for i in ids or [] if str(i).strip()]
+    if not ids:
+        raise StudioError("Pass at least one gallery id")
+    if len(ids) > DELETE_MAX:
+        raise StudioError(f"Delete at most {DELETE_MAX} items per call")
+    return await client.call("POST", "/api/gallery/delete", json={"ids": ids})
+
+
+async def list_speakers() -> list:
+    """List the text-to-speech voices (AivisSpeech): style_id and label "<speaker> / <style>". Starts the engine if needed."""
+    return await client.call("GET", "/api/tts/speakers", timeout=300.0)
+
+
+async def generate_speech(text: str, speaker: Optional[Union[int, str]] = None, speed: float = 1.0) -> dict:
+    """Read text aloud with AivisSpeech (Japanese voices) and add the audio to the gallery (kind "audio"): a narration or a
+    line of dialogue to use as a reference audio in generate_video (ref2va with vocal_lock) or to hand to the user.
+    speaker: a style_id or part of a label from list_speakers (default: the first voice). speed 0.5-2.0. For a whole
+    narrated video use create_short_video, which speaks the narration itself."""
+    voices = await client.call("GET", "/api/tts/speakers", timeout=300.0)
+    if not voices:
+        raise StudioError("No text-to-speech voices are installed")
+    if speaker in (None, ""):
+        voice = voices[0]
+    elif isinstance(speaker, int) or str(speaker).strip().isdigit():
+        voice = next((v for v in voices if v["style_id"] == int(speaker)), None)
+    else:
+        want = str(speaker).strip().lower()
+        voice = next((v for v in voices if want in v["label"].lower()), None)
+    if voice is None:
+        raise StudioError(f"No such voice: {speaker}. Voices: " + ", ".join(f'{v["style_id"]} = {v["label"]}' for v in voices[:40]))
+    rec = await client.call("POST", "/api/tts", json={"text": text, "style_id": voice["style_id"], "speed": speed}, timeout=600.0)
+    return {**media_view(rec, detail=True), "speaker": voice["label"], "text": text}
 
 
 async def enhance_prompt(text: str, tab: str = "image", task: str = "t2va", reference_ids: Optional[list[str]] = None,
@@ -473,7 +519,7 @@ async def wait_for_project(project_id: str, kind: str = "mv", timeout_s: int = 3
 
 
 async def retry_scene(project_id: str, index: int, kind: str = "mv", direction: Optional[str] = None, prompt: Optional[str] = None,
-                      seed: Optional[int] = None) -> dict:
+                      seed: Optional[int] = None, render: bool = True) -> dict:
     """Re-render one scene (index starts at 1). direction (recommended) replaces only what the scene shows: start from the
     direction given by get_project include_prompts=true, change only what the user asked, and write about 120-180 words of
     concrete English (composition and where the character is, the place and its light, the action and how it changes, camera
@@ -481,7 +527,9 @@ async def retry_scene(project_id: str, index: int, kind: str = "mv", direction: 
     chooses it for a scene without singing; singing / speaking scenes always keep the mouth visible. The studio rebuilds the
     official H3 prompt around it. prompt replaces the whole H3 prompt instead (advanced: it must keep the same sections, one
     [Shot 1] without a timestamp and the same <Subject N> / <Picture N> / <Audio N> labels, or it is refused). With neither,
-    a new seed gives a different take. When all scenes are done the video is assembled again automatically."""
+    a new seed gives a different take. When all scenes are done the video is assembled again automatically.
+    render=false only saves the change and marks the scene as not rendered (the project pauses if it is not running): use it
+    to edit several scenes first, then control_project action="resume" renders them all in one go."""
     path = f"/api/{_kind(kind)}/{project_id}"
     if direction is not None and prompt is not None:
         raise StudioError("Pass either direction or prompt, not both")
@@ -492,7 +540,7 @@ async def retry_scene(project_id: str, index: int, kind: str = "mv", direction: 
         if problems:
             raise StudioError("The edited prompt breaks the official H3 format: " + "; ".join(problems)
                               + ". Pass only the scene's direction instead (retry_scene direction=...).")
-    body = {"direction": direction, "prompt": prompt, "seed": seed}
+    body = {"direction": direction, "prompt": prompt, "seed": seed, "render": bool(render)}
     return project_view(await client.call("POST", f"{path}/scenes/{int(index)}/retry", json=body))
 
 
@@ -625,7 +673,8 @@ async def select_scene_take(project_id: str, index: int, take_id: str, kind: str
     return {**project_view(proj), "active_take_id": take_id}
 
 
-TOOLS = (studio_status, list_media, upload_media, enhance_prompt, generate_image, generate_video, generate_music, get_job, listen_song,
+TOOLS = (studio_status, list_media, upload_media, delete_media, enhance_prompt, generate_image, generate_video, generate_music,
+         list_speakers, generate_speech, get_job, cancel_job, listen_song,
          create_music_video, create_short_video, list_projects, get_project, wait_for_project, preview_scenes, retry_scene,
          list_scene_takes, select_scene_take, control_project)
 

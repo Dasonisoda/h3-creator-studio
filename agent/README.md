@@ -76,22 +76,40 @@ Windows(PowerShell):
 | 道具 | すること |
 |---|---|
 | `studio_status` | 版・GPU とメモリ・エンジンの状態・動いている / 待っているジョブ |
-| `list_media` / `upload_media` | ギャラリーの一覧(id と、この PC のファイルの場所)/ PC のファイルをギャラリーに足す |
+| `list_media` / `upload_media` / `delete_media` | ギャラリーの一覧(id と、この PC のファイルの場所)/ PC のファイルをギャラリーに足す / ギャラリーから消す(ファイルごと。ゴミ箱は無い。使用中のものは消さずに理由を返す) |
 | `enhance_prompt` | 短い思いつきを、エンジンの公式ルールでプロンプトに書き直す(画像: MiniMax-H3-Image の公式ルール、動画: 公式の h3-prompt-writing。画面の「強化」と同じ) |
 | `generate_image` | 画像(MiniMax-H3-Image。参照画像の id があれば edit)。できた画像そのものも返し、エージェントが見て確かめられる |
 | `generate_video` | 5〜15 秒の動画 1 本(MiniMax-H3。文章から / 最初と最後のコマから / 参照から)。4 コマの画像も返す |
 | `generate_music` | 曲(ACE-Step。テーマだけでも、歌詞とキャプションは LLM が書く)。使った歌詞・キャプション・BPM・調を返す |
 | `listen_song` | 同梱 LLM が曲を聞いて、言語・ジャンル・雰囲気・楽器・ボーカル・テンポを答える(エージェントは曲を聞けないので、確かめる用。歌詞は聞き取らない) |
-| `get_job` | 画像・動画・曲のジョブの様子 |
+| `list_speakers` / `generate_speech` | 読み上げの声の一覧 / 文章を読み上げて音声をギャラリーに足す(AivisSpeech。動画の参照音声やナレーションの素材に) |
+| `get_job` / `cancel_job` | 画像・動画・曲・読み上げのジョブの様子 / 中止 |
 | `create_music_video` / `create_short_video` | MV / ショート動画の制作を始める |
 | `preview_scenes` | 制作の各シーンから 4 コマずつ切り出して並べた画像を返す(エージェントが結果を見て確かめる。乗り物や動きの大きいシーンは `frames` で 8 コマまで細かく。ffmpeg を使う) |
 | `list_projects` / `get_project` / `wait_for_project` | 制作の一覧 / 様子(`include_prompts` でシーンごとの演出)/ 終わるまで待つ |
-| `retry_scene` | 1 シーンをやり直す(そのシーンの演出の文だけを直して、または seed を変えて。公式の形への組み立ては管理役がする)。全部そろうと自動で結合し直す |
+| `retry_scene` | 1 シーンをやり直す(そのシーンの演出の文だけを直して、または seed を変えて。公式の形への組み立ては管理役がする)。全部そろうと自動で結合し直す。`render=false` なら直すだけで生成せず、複数シーンを直してから `control_project resume` でまとめて生成できる |
 | `list_scene_takes` | MV・ショート動画の1シーンの保存済みテイクと採用中のIDを返す。比較したい1〜2件のIDを `preview_ids` に渡すと、コマを並べた画像も返す |
 | `select_scene_take` | 保存済みテイクを採用する。全シーンが揃っていれば再結合する。テイクの再生成は不要 |
 | `control_project` | 一時停止・再開・中止・結合し直す |
 
 指示の例: 「ギャラリーの最新の曲と、カフェの女性の画像で 16:9 の MV を作って。できたら 3 番目のシーンだけ、カメラをもっとゆっくりにしてやり直して」
+
+### したいこと → 道具の対応
+
+ほかの AI がこの MCP を評価するときに「無い」と誤解しやすい機能の対応表。道具の名前は上の表のまま(別名は作らない)。
+
+| したいこと | 道具 |
+|---|---|
+| 物語から短い動画を作る | `create_short_video` |
+| 制作の一覧・状態 | `list_projects` / `get_project` / `wait_for_project` |
+| シーンの一覧と中身 | `get_project include_prompts=true`(各シーンの演出)/ `preview_scenes`(コマ)/ `list_scene_takes`(テイク) |
+| シーンを作り直す | `retry_scene`(seed を変えて別テイク)/ `select_scene_take`(前のテイクに戻す) |
+| シーンの演出だけ書き換える | `retry_scene direction=...`(すぐ生成)/ `retry_scene direction=... render=false`(保存だけ。まとめて `control_project resume`) |
+| 動画を結合し直す・止める・再開する | `control_project`(reassemble / pause / resume / cancel。全シーンが揃えば結合は自動) |
+| 単発の生成を止める・失敗作を消す | `cancel_job` / `delete_media` |
+| 読み上げ | `generate_speech`(声は `list_speakers`)。ナレーション入りの動画なら `create_short_video narration=...` |
+| 動画の続きを作る | `generate_video mode="fl2va" first_image_id=...`(前のクリップの最後のコマを画像として `upload_media` してから) |
+| 編集(切る・つなぐ・AI アップスケール) | 道具は無い。ffmpeg などで加工して `upload_media`、アップスケールは画面のギャラリーから |
 
 ## エージェント用の手順書(スキル)
 

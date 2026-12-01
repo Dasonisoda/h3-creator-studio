@@ -432,6 +432,14 @@ class MvApiTest(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("どちらか一方", r.json()["detail"])
 
+    def test_retry_scene_without_render_only_saves_the_change(self):
+        pid = self.with_scenes(state="completed")
+        r = self.client.post(f"/api/mv/{pid}/scenes/3/retry", json={"direction": "Wide shot of the harbor.", "render": False})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["state"], "paused")                 # 直すだけで、生成は再開まで始めない
+        self.assertEqual(r.json()["scenes"][2]["status"], "pending")
+        self.assertEqual(self.runner.jobs, {})
+
     def test_retry_errors(self):
         pid = self.with_scenes(state="completed")
         r = self.client.post(f"/api/mv/{pid}/scenes/9/retry")

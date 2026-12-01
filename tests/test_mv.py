@@ -640,6 +640,33 @@ class RetryTest(MvBase):
         self.assertEqual(self.log[-1], ("assemble", None))
         self.assertEqual(self.log.count(("assemble", None)), 1)
 
+    async def test_retry_without_render_saves_the_change_and_waits_for_resume(self):
+        pid = await self.completed()
+        view = self.director.retry_scene(pid, 1, direction="She turns to the window.", render=False)
+        self.assertEqual((view["state"], view["assembled"]), ("paused", False))
+        self.assertIn("シーン 1 を直しました", view["message"])
+        view = self.director.retry_scene(pid, 3, seed=7, render=False)
+        self.assertEqual(view["state"], "paused")
+        self.assertEqual(self.scene_status(pid), ["pending", "done", "pending"])
+        self.assertEqual(self.log, [])                                            # 生成は始まっていない
+        self.director.resume(pid)
+        await self.until_state(pid, "completed")
+        self.assertEqual([e for e in self.log if e[0] == "scene"], [("scene", 1), ("scene", 3)])
+        self.assertIn("She turns to the window", self.seen[0][1])
+        self.assertEqual(self.seen[1][2], 7)
+        self.assertEqual(self.log.count(("assemble", None)), 1)
+
+    async def test_retry_without_render_while_running_is_picked_up_in_turn(self):
+        self.start()
+        self.hold["scene2"] = asyncio.Event()
+        pid = self.new_project()["id"]
+        await self.until(lambda: ("scene", 2) in self.log and self.waiting, "シーン 2 が走る")
+        view = self.director.retry_scene(pid, 1, prompt="again", render=False)
+        self.assertEqual(view["state"], "generating")                             # 走っている制作は止めない
+        self.hold["scene2"].set()
+        await self.until_state(pid, "completed")
+        self.assertEqual([e for e in self.log if e[0] == "scene"], [("scene", 1), ("scene", 2), ("scene", 1), ("scene", 3)])
+
     async def test_retry_resumes_a_failed_project(self):
         self.start()
         self.failing["scene3"] = 1

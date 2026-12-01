@@ -476,6 +476,7 @@ class MvRetryIn(BaseModel):
     prompt: Optional[str] = None   # 演出(H3 に渡すプロンプト全文)を書き換えるとき
     seed: Optional[int] = None
     direction: Optional[str] = None  # 演出の文(LLM が書く部分)だけを書き換えるとき。公式の形と口・構図の規則は管理役が組み立て直す
+    render: bool = True            # False なら書き換えて未生成に戻すだけ(生成は resume で。エージェントが複数シーンをまとめて直す用)
 
 
 @contextlib.contextmanager
@@ -829,7 +830,7 @@ async def api_mv_select_take(pid: str, index: int, take_id: str):
 async def api_mv_retry_scene(pid: str, index: int, body: Optional[MvRetryIn] = None):
     body = body or MvRetryIn()
     with _mv_errors():
-        return _mv_public(app.state.mv.retry_scene(pid, index, body.prompt, body.seed, body.direction))
+        return _mv_public(app.state.mv.retry_scene(pid, index, body.prompt, body.seed, body.direction, body.render))
 
 
 @app.delete("/api/mv/{pid}")
@@ -958,7 +959,7 @@ async def api_short_select_take(pid: str, index: int, take_id: str):
 async def api_short_retry_scene(pid: str, index: int, body: Optional[MvRetryIn] = None):
     body = body or MvRetryIn()
     with _mv_errors():
-        return _mv_public(app.state.short.retry_scene(pid, index, body.prompt, body.seed, body.direction))
+        return _mv_public(app.state.short.retry_scene(pid, index, body.prompt, body.seed, body.direction, body.render))
 
 
 @app.delete("/api/short/{pid}")

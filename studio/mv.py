@@ -366,11 +366,14 @@ class Director:
         """演出(direction)だけを書き換えたシーンの最終のプロンプト(台本と同じ規則。ショート動画は ShortDirector が差し替える)。"""
         return mvscript.rebuild_scene_prompt(proj["params"], proj["scenes"], index, direction)
 
-    def retry_scene(self, pid: str, index: int, prompt: str = None, seed: int = None, direction: str = None) -> dict:
+    def retry_scene(self, pid: str, index: int, prompt: str = None, seed: int = None, direction: str = None,
+                    render: bool = True) -> dict:
         """シーン 1 つを作り直す。prompt を渡せばプロンプト全文を書き換え、direction を渡せば演出(LLM が書く部分)だけを書き換えて、
         公式の形と口・構図の規則は台本と同じに組み立て直す(エージェント向け。prompt とはどちらか一方)。seed を渡せばその seed にする。
         どれも渡さなければ、別の絵になるよう seed を取り直す(prompt / direction だけ渡したときは、seed はそのまま)。
-        全シーンができたら、自動で結合し直す。"""
+        全シーンができたら、自動で結合し直す。
+        render=False なら、書き換えてシーンを未生成に戻すだけで、生成は始めない(複数のシーンを直してから resume でまとめて生成する。
+        エージェント向け)。制作が走っていなければ一時停止にする(走っていれば、順番が来たときに生成する)。"""
         proj = self._get(pid)
         scenes = proj["scenes"]
         if not scenes or any(not s.get("prompt") for s in scenes):
@@ -407,6 +410,10 @@ class Director:
             patch["seed"] = random.randrange(SEED_MOD)
         patch.update(takes=scene_takes(scene), take_id=scene_take_id(scene))
         self.ledger.update_mv_project(pid, params_patch={"assembled": False}, scene_patches={scene["index"]: patch})
+        if not render:
+            if job is None:
+                self._set(pid, "paused", f"シーン {scene['index']} を直しました(再開すると生成します)")
+            return self.view(pid)
         return self._start(pid)
 
     def _take_scene(self, pid: str, index: int) -> dict:
