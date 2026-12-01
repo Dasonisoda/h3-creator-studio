@@ -445,6 +445,21 @@ async def api_tts_speakers():
         raise HTTPException(e.status, e.message)
 
 
+class TtsPreviewIn(BaseModel):
+    style_id: int
+    speed: float = 1.0
+
+
+@app.post("/api/tts/preview")
+async def api_tts_preview(body: TtsPreviewIn):
+    """話者の試聴: 定型文を読み上げた WAV を返す(保存しない。画面の話者の欄の ▶)。"""
+    try:
+        return Response(await app.state.tts.preview(body.style_id, body.speed), media_type="audio/wav",
+                        headers={"Cache-Control": "no-store"})
+    except TtsError as e:
+        raise HTTPException(e.status, e.message)
+
+
 @app.post("/api/tts")
 async def api_tts(body: TtsIn):
     try:

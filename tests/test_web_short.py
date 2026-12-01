@@ -44,7 +44,7 @@ class ShortPageTest(unittest.TestCase):
 
     def test_the_inputs_the_backend_needs_are_there(self):
         for i in ("sh-story", "sh-song", "sh-narr", "sh-narr-go", "sh-speaker", "sh-images", "sh-char", "sh-char-go", "sh-length", "sh-aspect", "sh-quality",
-                  "sh-bgtext", "sh-min", "sh-max", "sh-seed", "sh-random", "sh-final", "sh-go", "sh-len-warn"):
+                  "sh-bgtext", "sh-min", "sh-max", "sh-seed", "sh-random", "sh-final", "sh-go", "sh-len-warn", "sh-speaker-listen"):
             self.assertIn(i, self.ids)
         for url in ("/api/short", "/api/short/describe/narration", "/api/mv/describe/image", "/api/tts/speakers"):
             self.assertIn(f'"{url}"', self.short)

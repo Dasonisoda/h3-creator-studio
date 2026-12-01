@@ -16,6 +16,7 @@ from .scheduler import Scheduler, SwitchError
 
 COMPONENT = "aivis"
 MAX_TEXT = 2000
+PREVIEW_TEXT = "こんにちは。この声で読み上げます。"      # 試聴の定型文(話者を選ぶときに聞く。保存も台帳への登録もしない)
 SPEAKERS_TTL_S = 60.0
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
 
@@ -109,6 +110,10 @@ class Tts:
             except (httpx.HTTPError, ValueError) as e:
                 raise TtsError(f"AivisSpeech と通信できません: {type(e).__name__}")
         return wav
+
+    async def preview(self, style_id: int, speed: float = 1.0) -> bytes:
+        """話者を選ぶときの試聴: 定型文(PREVIEW_TEXT)を読み上げた WAV を返すだけ(保存も台帳への登録もしない)。"""
+        return await self.synthesize_wav(PREVIEW_TEXT, style_id, speed)
 
     async def synthesize(self, text: str, style_id: int, speed: float = 1.0) -> dict:
         """text を読み上げた WAV を outputs/audio/ に保存し、台帳(音声・動画タブ)に登録して返す。"""

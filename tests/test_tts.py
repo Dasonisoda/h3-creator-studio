@@ -14,6 +14,7 @@ from studio import procman
 from studio.components import get_spec
 from studio.ledger import Ledger
 from studio.scheduler import Scheduler
+from studio import tts
 from studio.tts import MAX_TEXT, Tts, TtsError
 
 SPEAKERS = [
@@ -70,6 +71,15 @@ class TtsTest(unittest.IsolatedAsyncioTestCase):
         self.sched, self.comp = Sched(), comp
         self.fake = FakeAivis()
         self.tts = Tts(self.sched, self.ledger, self.root, transport=httpx.MockTransport(self.fake))
+
+    async def test_preview_returns_the_sample_wav_without_saving(self):
+        wav = await self.tts.preview(5, 1.3)
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertEqual(self.ensured, ["aivis"])
+        query = next(c for c in self.fake.calls if c[1] == "/audio_query")
+        self.assertEqual(query[2], {"text": tts.PREVIEW_TEXT, "speaker": "5"})
+        self.assertEqual(self.ledger.list_outputs(limit=10), [])                    # 台帳には載せない
+        self.assertEqual(list((self.root / "audio").glob("*")) if (self.root / "audio").exists() else [], [])
 
     async def test_speakers_flattened_cached_and_ensure(self):
         got = await self.tts.speakers()

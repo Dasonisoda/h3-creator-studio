@@ -157,6 +157,31 @@ function renderLanes(s) {
 
 // MV・ショート動画の画質の既定を GPU の総 VRAM(MiB)から決める。6〜8GB の GPU で高速(768×448)を選ぶと共有メモリへ退避して遅くなる
 // (RTX 4060 8GB の実機で 768×448 の参照モードが 1 シーン 4〜5 分、退避 1.6GB)ので、10GB 未満は低 VRAM(512×288 など)にする。
+// 話者の試聴: /api/tts/preview の WAV(定型文、保存しない)を鳴らす。button を押している間は無効にし、結果の文を note に出す。
+// 同じ WAV を続けて頼まないよう、直前の style_id と話速の分だけ覚える。
+let previewVoiceCache = { key: null, url: null };
+async function previewVoice(styleId, speed, button, note) {
+  if (!styleId) { if (note) note.textContent = t("話者を選んでください"); return; }
+  const key = `${styleId}:${speed}`;
+  button.disabled = true;
+  try {
+    if (previewVoiceCache.key !== key) {
+      if (note) note.textContent = t("試聴の声を作っています…");
+      const r = await fetch("/api/tts/preview", { method: "POST", headers: langHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ style_id: +styleId, speed: +speed }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      if (previewVoiceCache.url) URL.revokeObjectURL(previewVoiceCache.url);
+      previewVoiceCache = { key, url: URL.createObjectURL(await r.blob()) };
+    }
+    if (note) note.textContent = "";
+    await new Audio(previewVoiceCache.url).play();
+  } catch (e) {
+    if (note) note.textContent = t("試聴できません: {err}", { err: e.message || e });
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function qualityForVram(totalMib) {
   if (!totalMib) return "fast";
   if (totalMib >= 16 * 1024) return "standard";

@@ -269,6 +269,11 @@
   }
   sh("speaker").addEventListener("focus", () => { speakersFailed = false; loadSpeakers(); });
   sh("speaker").addEventListener("mousedown", () => { if (!speakers) { speakersFailed = false; loadSpeakers(); } });
+  sh("speaker-listen").onclick = async () => {
+    if (!speakers) { speakersFailed = false; await loadSpeakers(); }        // 一覧を読む前に押したら、先に読む
+    previewVoice(sh("speaker").value, 1.0, sh("speaker-listen"), sh("speaker-note"));
+    sh("speaker-note").hidden = false;
+  };
   sh("speaker").onchange = () => { try { localStorage.setItem("tts-style", sh("speaker").value); } catch (e) { /* 保存できなくても動く */ } };
 
   // ---- 入力: 長さ(時間軸)・警告 ----

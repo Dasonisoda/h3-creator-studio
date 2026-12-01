@@ -223,6 +223,7 @@
 
   vd("tts").addEventListener("toggle", () => { if (vd("tts").open && !speakersLoaded) loadSpeakers(); });
   vd("tts-speaker").addEventListener("focus", () => { if (!speakersLoaded) loadSpeakers(); });
+  vd("tts-listen").onclick = () => previewVoice(vd("tts-speaker").value, vd("tts-speed").value, vd("tts-listen"), vd("tts-note"));
   vd("tts-speaker").onchange = () => { try { localStorage.setItem("tts-style", vd("tts-speaker").value); } catch (e) { /* 保存できなくても動く */ } };
   vd("tts-speed").oninput = () => { vd("tts-speed-val").textContent = (+vd("tts-speed").value).toFixed(1); };
 

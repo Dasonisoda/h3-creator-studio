@@ -263,7 +263,7 @@ Without a reference, `Visual style: <instruction>.` is appended to the prompt; w
 ### Resolution and length
 
 - **Resolution**: **768×768** / **1344×768** / **768×1344** / **512×512** / **768×512** / **512×768**. The native short side is 768. On 6GB cards, 512² to 768×512 is realistic.
-- **Length**: 5–15 seconds (slider). Because of frame counts, the actual length may be rounded up slightly. Not shown for still images.
+- **Length**: 5–15 seconds (slider). The actual length shifts slightly because of the frame count (17n+5 frames at 24 fps); 15 seconds becomes the largest count under the limit (345 frames = 14.4 s). Not shown for still images.
 - **Seed**: same as the Image tab. Untick **Random** to fix it.
 
 ### FL2VA (first / last frames)
@@ -285,11 +285,24 @@ Without a reference, `Visual style: <instruction>.` is appended to the prompt; w
 Open **Make audio (text-to-speech)** (音声を作る(読み上げ)) at the bottom of the Video tab to make a voice reading your text with AivisSpeech.
 
 1. Write the text to read (up to 2000 characters).
-2. Choose a **Voice** (話者) (the list loads when you open the section; AivisSpeech is started if it's stopped). **Speed** (話速) is 0.5–2.0.
+2. Choose a **Voice** (話者) (the list loads when you open the section; AivisSpeech is started if it's stopped). **▶ Listen** (試聴) next to it plays a sample sentence in that voice (nothing is saved). **Speed** (話速) is 0.5–2.0.
 3. Press **Make audio** (音声を作る). You can listen to the result right away, and it goes into the gallery (the Video tab's history).
 4. In Ref2VA mode, the new voice is added to the references automatically ("Audio created and added to the references" (音声を作って、参照に加えました)).
 
-The chosen voice is remembered and carried over to the Short Video tab's voice.
+The chosen voice is remembered and carried over to the Short Video tab's voice (which also has a ▶ Listen button).
+
+### Adding voices
+
+The voice list shows only the **voice models** (`.aivmx`) installed in AivisSpeech. The distribution that setup installs comes with the standard models only, so at first there are just a few voices.
+Adding voices is AivisSpeech's own mechanism and happens outside this app:
+
+1. Find a voice on [AivisHub](https://hub.aivis-project.com/) and download its model (`.aivmx`). **Each model has its own terms** (commercial use, credit requirements and so on), so check the model's page.
+2. Put it in AivisSpeech Engine's voice model folder:
+   - Windows: `%LOCALAPPDATA%\AivisSpeech-Engine\Models` (paste it into Explorer's address bar)
+   - Linux: `~/.local/share/AivisSpeech-Engine/Models`
+3. **Stop** AivisSpeech in the **engine panel** at the top (if it is running). It restarts the next time text-to-speech is used, and the new voice appears in the list (click the voice field to reload it).
+
+Training or building voice models is also outside this app (it belongs to the AivisSpeech project). To use any other voice without text-to-speech, put a **recorded audio file in the Video tab's references with Vocal Lock**: the mouth follows that recording without going through AivisSpeech (up to 15 seconds per clip).
 
 ### Common combinations
 
@@ -563,6 +576,11 @@ Same as the Music Video tab. Pause / Resume / Cancel, per-scene **Retry** and **
 - If you don't want any people, write "No people appear" in the story.
 - As with music videos, a person image with a **plain background and no props** is recommended. H3 carries the image's night lighting or microphone into every scene.
 - Write what you don't want in the story. Examples: "No microphones or stages", "Don't sing. Speak quietly."
+- **The dialogue field decides the spoken language.** With narration text, the mouth is synced to AivisSpeech's Japanese voice, so the language and the voice are fixed.
+  With an empty dialogue field and only a story, H3 picks the voice and the language itself. This is a general property of MiniMax-H3: it leans towards
+  Chinese and English, which dominate its training data, and the language can change with the setting (vertical drama, school story, period piece ...).
+  To get Japanese, or to keep one language throughout, write dialogue even if it is short (the same reason the Video tab says to make a voice and use it as a
+  reference for clear speech). Conversely, if you want a Chinese or English drama feel, writing the story in that language pushes H3 that way.
 - Longer videos take more time. Try 30–60 seconds at Fast first.
 
 ### Time estimates

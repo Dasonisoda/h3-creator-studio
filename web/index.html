@@ -141,6 +141,7 @@
         <div class="tts-body">
           <textarea id="vd-tts-text" rows="3" maxlength="2000" placeholder="読み上げる文" data-i18n-placeholder></textarea>
           <div class="inline"><select id="vd-tts-speaker" aria-label="話者" data-i18n-aria><option value="" data-i18n>話者を読み込み中…</option></select>
+            <button id="vd-tts-listen" type="button" class="mini" title="選んだ話者の声を定型文で聞きます(保存しません)" data-i18n-title>▶ <span data-i18n>試聴</span></button>
             <label class="chk"><span data-i18n>話速</span> <input id="vd-tts-speed" type="range" min="0.5" max="2" step="0.1" value="1"><span id="vd-tts-speed-val">1.0</span></label></div>
           <div class="inline"><button id="vd-tts-go" data-i18n>音声を作る</button><span class="note" id="vd-tts-note"></span></div>
           <audio id="vd-tts-audio" controls hidden></audio>
@@ -340,8 +341,10 @@
         <span class="note" id="sh-vo-note" hidden data-i18n>人物の画像が無いので、ナレーション(画面の外の声)として景色に載せます。口を合わせるには、役割『人物』の画像を入れてください</span>
         <span class="note" data-i18n>空のままなら、セリフなしの動画になります</span></div>
       <label class="fld" id="sh-speaker-fld"><span class="fl"><span data-i18n>話者</span> <small data-i18n>(セリフがあるときは必須。AivisSpeech)</small></span>
-        <select id="sh-speaker" aria-label="話者" data-i18n-aria><option value="" data-i18n>話者を選ぶ(セリフを入れると読み込みます)</option></select>
-        <span class="note" id="sh-speaker-note" hidden></span></label>
+        <span class="inline"><select id="sh-speaker" aria-label="話者" data-i18n-aria><option value="" data-i18n>話者を選ぶ(セリフを入れると読み込みます)</option></select>
+          <button id="sh-speaker-listen" type="button" class="mini" title="選んだ話者の声を定型文で聞きます(保存しません)" data-i18n-title>▶ <span data-i18n>試聴</span></button></span>
+        <span class="note" id="sh-speaker-note" hidden></span>
+        <span class="note"><span data-i18n>声は AivisSpeech の音声モデルの分だけです。足し方は「使い方」の「声を足す」を見てください</span></span></label>
       <label class="chk fld" id="sh-subs-fld" title="読み上げの文の時刻どおりに、画面の下(縦長は少し上)に白い字のテロップを焼き込みます。SRT も一緒に保存します(投稿サイトの字幕用)" data-i18n-title><input id="sh-subs" type="checkbox"><span data-i18n>セリフのテロップ(字幕)を焼き込む</span></label>
       <div class="fld"><span class="fl"><span data-i18n>参照画像</span> <small data-i18n>(0〜4 枚。役割ごとに選びます)</small></span>
         <div class="refs" id="sh-images" aria-label="参照画像のドロップ欄" data-i18n-aria>
