@@ -27,11 +27,28 @@ class ChatInput(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list, max_length=12)
 
 
+STATIC_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json",
+                ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+
+
+class WebFiles(StaticFiles):
+    """画面のファイルは拡張子から Content-Type を決める(Python の mimetypes に頼らない)。Windows はレジストリの .js が text/plain のことがあり、
+    module script が読み込まれず画面が何も反応しなかった(2026-12-03。register_mimetypes だけでは、後から mimetypes.init() が呼ばれると戻る)。"""
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        from starlette.datastructures import Headers
+        from starlette.staticfiles import NotModifiedResponse
+        media_type = STATIC_TYPES.get(Path(str(full_path)).suffix.lower())
+        response = FileResponse(full_path, status_code=status_code, stat_result=stat_result, media_type=media_type)
+        if self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
+        return response
+
+
 def register_mimetypes():
     """画面の JS / CSS の Content-Type を固定する。Windows はレジストリの .js が text/plain になっていることがあり、
     app.js(type="module")が「Strict MIME type checking」で読み込まれず、送信しても何も起きなかった(2026-12-03)。"""
-    for ext, mime in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"), (".html", "text/html"),
-                      (".json", "application/json"), (".svg", "image/svg+xml"), (".ico", "image/x-icon"), (".png", "image/png")):
+    for ext, mime in STATIC_TYPES.items():
         mimetypes.add_type(mime, ext)
 
 
@@ -263,10 +280,10 @@ def create_app(config=None, mcp=None, llm=None):
 
     web = Path(__file__).parent / "web"
     register_mimetypes()
-    app.mount("/static", StaticFiles(directory=web), name="static")
+    app.mount("/static", WebFiles(directory=web), name="static")
 
     @app.get("/")
     async def index():
-        return FileResponse(web / "index.html")
+        return FileResponse(web / "index.html", media_type="text/html")
 
     return app

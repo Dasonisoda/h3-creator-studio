@@ -453,6 +453,7 @@ async def test_static_scripts_are_served_as_javascript(config, monkeypatch):
     monkeypatch.setitem(mimetypes.types_map, ".mjs", "text/plain")
     register_mimetypes()
     assert mimetypes.guess_type("app.js")[0] == "text/javascript" and mimetypes.guess_type("x.mjs")[0] == "text/javascript"
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *a, **k: ("text/plain", None))      # mimetypes が後から壊れても画面のファイルは正しい型
     mcp, llm = MockMCP(), MockLLM()
     app = create_app(config, mcp, llm)
     async with app.router.lifespan_context(app):
@@ -461,4 +462,5 @@ async def test_static_scripts_are_served_as_javascript(config, monkeypatch):
                 r = await c.get(path)
                 assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript"), (path, r.headers.get("content-type"))
             assert (await c.get("/static/style.css")).headers["content-type"].startswith("text/css")
+            assert (await c.get("/", headers={"X-Yuzu-Request": "1"})).headers["content-type"].startswith("text/html")
     app.state.store.db.close()
