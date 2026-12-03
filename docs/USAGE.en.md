@@ -481,7 +481,7 @@ and can be installed as a studio component. Ask for a vertical music video from 
 and it runs material analysis → production → automatic quality review (using the face-check numbers) → retries. Every generating / modifying / deleting step goes
 through an approval card.
 
-- Install: setup asks "Install the production agent too?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question.
+- Install: setup asks "Install the production agent too?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question. The MCP server the agent drives (`agent/mcp_server.py`) needs the `mcp` package in the supervisor's own venv, so this step installs it too (if the agent page says "MCP 未接続 · 0 tools", run `setup --only agent` again).
   It puts the agent (pinned version) and its Python environment (about 80MB, CPU only, no build) in `components/agent/` and writes `components/agent/config.toml`.
 - Use: the agent starts together with the supervisor ("YUZU Creator Agent" in the engine panel); the **Agent** button at the top right opens it in a new tab (http://127.0.0.1:8710).
 - LLM: by default it shares the supervisor's bundled LLM (`[llm]`) via `provider = "studio"` — the supervisor starts the LLM whenever the agent needs it. On PCs with 32GB+ RAM, setup offers **Gemma 4 26B A4B** (`[llm] model = "26b-a4b"`, ~12.5GB), whose thinking mode makes tool calls reliable; experts live in RAM and the VRAM tier (all-GPU above 12GB, cached experts at 8 / 6 / 4GB, CPU-only otherwise) is chosen from the free VRAM. Smaller PCs keep Gemma 4 E4B.

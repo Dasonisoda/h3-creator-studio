@@ -480,7 +480,7 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、素材の解析 → 制作 → 完成後の品質確認(顔照合の数値も使う)→ やり直しまで進める。
 生成・変更・削除は必ず画面の承認カードを通る。
 
-- 入れ方: setup の最後に「制作エージェントも入れますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
+- 入れ方: setup の最後に「制作エージェントも入れますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。エージェントが使う MCP サーバ(`agent/mcp_server.py`)の部品 `mcp` は管理役の仮想環境に要るので、このとき一緒に入れる(エージェントの画面で「MCP 未接続 · 0 tools」なら、`setup --only agent` をもう一度)。
   `components/agent/` に本体(固定の版)と Python の環境(約 80MB、CPU だけ、ビルド不要)が入り、`components/agent/config.toml` を setup が書く。
 - 使い方: 管理役を起動すると、エージェントも一緒に起動する(エンジンの欄に「YUZU Creator Agent」)。画面右上の **エージェント** で新しいタブ(http://127.0.0.1:8710)が開く。
 - LLM: 既定では管理役の同梱 LLM(`[llm]`)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。RAM 32GB 以上の PC では、setup が勧める **Gemma 4 26B A4B**(`[llm] model = "26b-a4b"`)にすると、思考つきでツール呼び出しが正確になる。それ以外は Gemma 4 E4B のまま。

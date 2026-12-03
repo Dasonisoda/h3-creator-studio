@@ -89,7 +89,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "8147ec006854b868c72474967bb3694d52b893fb"
+AGENT_COMMIT = "d68594bdc59ee13c4686784ef023175af54242ef"
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
@@ -1731,6 +1731,15 @@ def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run)
             return False
     if not run_step(Step("agent: 依存パッケージ(uv sync --frozen --no-dev)", ["uv", "sync", "--frozen", "--no-dev"]), d):
         return False
+    # エージェントは studio の MCP サーバ(agent/mcp_server.py)を studio の仮想環境で起動する。その mcp パッケージは任意の extra なので、ここで入れる
+    # (2026-12-03: Windows で setup --agent しても MCP が「未接続」だった。この PC では手で入れてあったので気づかなかった)
+    studio_py = mv_audio.venv_python(Path(cfg.root) / ".venv", plat)
+    if studio_py.is_file():
+        if not run_step(Step("agent: 管理役の MCP の部品(mcp)の導入(uv pip install -r agent/requirements.txt)",
+                             ["uv", "pip", "install", "--python", str(studio_py), "-r", str(Path(cfg.root) / "agent" / "requirements.txt")]), Path(cfg.root)):
+            return False
+    else:
+        say(f"  ※ 管理役の仮想環境({studio_py})が無いので、MCP の部品(mcp)は入れていません。setup を最後まで通してから、もう一度 setup --only agent を実行してください")
     conf = d / "config.toml"
     if conf.is_file():
         say(f"  設定はそのまま使います: {conf}" + ("(tools = \"core\" を足しました)" if migrate_agent_config(conf, cfg) else ""))
