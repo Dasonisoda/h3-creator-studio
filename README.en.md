@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.1.0 (2026-12-03 JST)** — a larger bundled LLM (Gemma 4 26B A4B) for PCs with 32GB+ RAM. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.2.0 (2026-12-03 JST)** — the creator agent gets through a whole production on 16GB-RAM PCs (still E4B). History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.2.0** (2026-12-03): **the creator agent gets through a whole production on a 16GB-RAM PC** (still E4B): setup narrows the agent's tools to the 18 production ones, the agent turns thinking on per request, keeps its history within the context length the supervisor reports, and re-asks when a call is written as prose. New `[llm] model = "12b"` (Gemma 4 12B, for 8GB+ VRAM and 24GB+ RAM) and `[llm] ctx` (context length)
 - **v2.1.0** (2026-12-03): `[llm] model = "26b-a4b"` (Gemma 4 26B A4B, ~12.5GB) for the bundled LLM; setup offers it on PCs with 32GB+ RAM and picks the VRAM tier from the free VRAM (all-GPU above 12GB, cached experts at 8 / 6 / 4GB). Its thinking mode makes the agent's tool calls reliable. Smaller PCs keep E4B
 - **v2.0.0** (2026-12-03): [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent) (drives the studio through conversation) installs as a component with `setup --agent`, opens from the "Agent" button and shares the bundled LLM. Copyright headers in every file; NOTICE asks derived apps for credit
 - **v1.6.0** (2026-12-02): Face check (`setup --only facecheck`) — a gate before starting, per-scene labels on completion, `check_character` for agents

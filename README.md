@@ -4,8 +4,9 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.1.0(2026-12-03 JST)** — RAM 32GB 以上の PC 向けの大きい LLM(Gemma 4 26B A4B)。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
+**最新版: v2.2.0(2026-12-03 JST)** — RAM 16GB の PC でも制作エージェントが一連の制作を通す(E4B のまま)。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.2.0**(2026-12-03): **RAM 16GB の PC でも制作エージェントが一連の制作を通す**(E4B のまま)。setup がエージェントのツールを 18 個に絞り、エージェントは要求ごとに思考 ON、管理役が返す文脈長に履歴を収め、本文に書くだけの呼び出しを言い直させる。`[llm] model = "12b"`(Gemma 4 12B、VRAM 8GB 以上かつ RAM 24GB 以上向け)と `[llm] ctx`(文脈長)を追加
 - **v2.1.0**(2026-12-03): 同梱 LLM に `[llm] model = "26b-a4b"`(Gemma 4 26B A4B、約 12.5GB)。RAM 32GB 以上の PC で setup が勧め、空き VRAM に応じて載せ方を変える(12GB 以上は全部 GPU、8 / 6 / 4GB 級はキャッシュ)。思考つきでエージェントのツール呼び出しが正確に。小さい PC は E4B のまま
 - **v2.0.0**(2026-12-03): [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent)(会話でスタジオを動かす制作エージェント)を `setup --agent` で部品として内蔵。右上の「エージェント」で開き、LLM は同梱のものを共有。各ファイルに著作権表示、NOTICE に派生アプリのクレジットの依頼
 - **v1.6.0**(2026-12-02): 顔照合(`setup --only facecheck`)— 制作前の門番、完成時のシーンの札、エージェント用 `check_character`

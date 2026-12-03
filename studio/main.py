@@ -36,7 +36,7 @@ from .gpu import GpuMonitor
 from .handlers import HANDLERS
 from .jobs import TERMINAL, Ctx, JobRunner, should_free_cpu, total_ram_bytes
 from .ledger import Ledger
-from .llm import Llm, LlmError
+from .llm import Llm, LlmError, model_of
 from .mv import Director, concept_from_song, pick_image, pick_song, song_has_info, take_file
 from .mv import description_prompt as mv_description_prompt
 from .mvdescribe import describe_character, listen_song, propose_concept
@@ -279,7 +279,7 @@ async def api_llm_ensure():
             model = next((m.get("id") for m in (r.json().get("data") or []) if m.get("id")), "") if r.status_code == 200 else ""
     except (httpx.HTTPError, ValueError):
         pass
-    return {"base_url": base + "/v1", "model": model}
+    return {"base_url": base + "/v1", "model": model, "context_tokens": model_of(settings)["ctx"]}
 
 
 class EnhanceIn(BaseModel):

@@ -16,6 +16,7 @@ from unittest import mock
 import httpx
 from PIL import Image
 
+from studio import config
 from studio import llm as llm_mod
 from studio.config import Settings
 from studio.llm import Llm, LlmError, parse_gpu_setting
@@ -83,6 +84,15 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(layers[layers.index("-ngl"):], ["-ngl", "20", "--fit", "off"])
         self.assertNotIn("--fit", llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, False, "auto"))
 
+    def test_context_size_setting(self):
+        cfg = types.SimpleNamespace(llm={**config.LLM_DEFAULTS})
+        self.assertEqual(llm_mod.model_of(cfg)["ctx"], llm_mod.N_CTX)
+        cfg.llm["ctx"] = 32768
+        model = llm_mod.model_of(cfg)
+        self.assertEqual(model["ctx"], 32768)
+        cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/x/m.gguf"), 8701, True, "auto", model=model)
+        self.assertEqual(cmd[cmd.index("-c") + 1], "32768")
+
     def test_build_command_cpu_only(self):
         cpu = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", cpu_only=True)
         self.assertEqual(cpu[cpu.index("-ngl"):], ["-ngl", "0", "--fit", "off"])      # CUDA 版でも、GPU には 1 層も載せない
@@ -92,7 +102,9 @@ class SettingsTest(unittest.TestCase):
 
 
     def test_models_and_moe_tiers(self):
-        self.assertEqual(list(llm_mod.MODELS), ["e4b", "26b-a4b"])
+        self.assertEqual(list(llm_mod.MODELS), ["e4b", "12b", "26b-a4b"])
+        self.assertTrue(llm_mod.model_of(types.SimpleNamespace(llm={"model": "e4b", "reasoning": "on"}))["reasoning"])      # 思考の上書き
+        self.assertFalse(llm_mod.model_of(types.SimpleNamespace(llm={"model": "26b-a4b", "reasoning": "off"}))["reasoning"])
         self.assertEqual(llm_mod.MODELS["e4b"]["file"], llm_mod.MODEL_FILE)
         cfg = types.SimpleNamespace(llm={"model": "26b-a4b"})
         self.assertEqual(llm_mod.model_of(cfg)["key"], "26b-a4b")
@@ -123,6 +135,16 @@ class SettingsTest(unittest.TestCase):
         e4b = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=llm_mod.MODELS["e4b"], free_mib=9000)
         self.assertEqual(e4b[e4b.index("--fit"):], ["--fit", "on", "--fit-target", "1536"])          # E4B は今までどおり
         self.assertEqual(e4b[e4b.index("--reasoning") + 1], "off")
+
+    def test_internal_calls_disable_thinking_when_the_model_thinks(self):
+        """思考 ON のモデルでも、管理役自身の呼び出しは要求ごとに思考を切る(エージェントの要求はサーバの既定どおり思考する)。"""
+        from studio.config import Settings
+        think = llm_mod.Llm(Settings({"llm": {"gpu": "off", "model": "26b-a4b"}}, Path("/x")))
+        self.assertEqual(think._payload([{"role": "user", "content": "x"}], 10, 0.0).get("chat_template_kwargs"), {"enable_thinking": False})
+        plain = llm_mod.Llm(Settings({"llm": {"gpu": "off", "model": "e4b"}}, Path("/x")))
+        self.assertNotIn("chat_template_kwargs", plain._payload([{"role": "user", "content": "x"}], 10, 0.0))
+        forced = llm_mod.Llm(Settings({"llm": {"gpu": "off", "model": "e4b", "reasoning": "on"}}, Path("/x")))
+        self.assertIn("chat_template_kwargs", forced._payload([{"role": "user", "content": "x"}], 10, 0.0))
 
     def test_build_command_mmproj(self):
         proj = Path("/m/mmproj.gguf")

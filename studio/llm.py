@@ -47,9 +47,12 @@ MMPROJ_FILE, MMPROJ_SIZE_HINT = "mmproj-gemma-4-E4B-it-Q8_0.gguf", "約 0.56GB" 
 MODELS = {
     "e4b": {"label": "Gemma 4 E4B", "repo": MODEL_REPO, "file": MODEL_FILE, "size": MODEL_SIZE_HINT,
             "mmproj": MMPROJ_FILE, "mmproj_size": MMPROJ_SIZE_HINT, "moe": False, "min_ram_gib": 0, "reasoning": False},
+    "12b": {"label": "Gemma 4 12B", "repo": "ggml-org/gemma-4-12B-it-GGUF", "file": "gemma-4-12B-it-Q4_0.gguf", "size": "約 7.2GB",
+            "mmproj": "mmproj-gemma-4-12B-it-Q8_0.gguf", "mmproj_size": "約 0.16GB", "moe": False, "min_ram_gib": 0, "reasoning": False},
     "26b-a4b": {"label": "Gemma 4 26B A4B", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "file": "gemma-4-26B-A4B-it-UD-IQ3_S.gguf", "size": "約 11.3GB",
                 "mmproj": "mmproj-F16.gguf", "mmproj_size": "約 1.2GB", "moe": True, "min_ram_gib": 28, "reasoning": True},
 }
+# 12B(密、Q4_0 約 7.6GB)は VRAM 8GB 級で E4B より大きく正確(dev.to の実測: 4 ツール 500 問で 12B 485 / E4B 思考あり 435)。思考は要らない(速さ優先)
 MOE_MIN_RAM_HINT = "RAM 32GB 以上"
 # MoE のモデルの載せ方: (必要な空き VRAM MiB, llama-server の追加の引数, 説明)。上から順に、空きが収まる最初のもの。どれにも収まらなければ CPU 専用。
 # 数値は実測(gemma-4-26b-a4b-low-vram-guide: 4GB 級 3.7GB / 6GB 級 6.1GB / 8GB 級 7.8GB / 全部 GPU 12.4GB)に、KV と計算用の余白を足したもの
@@ -251,11 +254,15 @@ def tools_dir_of(cfg: Settings) -> Path:
 
 
 def model_of(cfg: Settings) -> dict:
-    """[llm] model で選んだモデル(MODELS の 1 つ + "key")。知らない名前は LlmError。"""
+    """[llm] model で選んだモデル(MODELS の 1 つ + "key")。知らない名前は LlmError。[llm] reasoning = on / off で思考の既定を上書きできる(auto = モデルの既定)。"""
     key = str(cfg.llm.get("model") or "e4b").strip().lower()
     if key not in MODELS:
         raise LlmError(f"[llm] model = {key!r} は知らないモデルです(選べるのは {', '.join(MODELS)})")
-    return {**MODELS[key], "key": key}
+    out = {**MODELS[key], "key": key, "ctx": int(cfg.llm.get("ctx") or N_CTX)}
+    want = str(cfg.llm.get("reasoning") or "auto").strip().lower()
+    if want in ("on", "off"):
+        out["reasoning"] = want == "on"
+    return out
 
 
 def moe_args(free_mib: Optional[int], mmproj: bool = False) -> Optional[list]:
@@ -379,10 +386,9 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
     mmproj: 画像・音声を読む投影ファイル(あれば付ける。CPU 専用でも付ける)。
     model: MODELS の 1 つ(無ければ E4B)。MoE のモデルは --fit でなく MOE_TIERS で載せ方を決める(free_mib = 空き VRAM)。思考は model["reasoning"]。"""
     model = model or MODELS["e4b"]
-    cmd = [str(exe), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(port), "-c", str(N_CTX),
-           "-t", str(max(4, (os.cpu_count() or 8) // 2)), "--reasoning", "on" if model.get("reasoning") else "off"]
-    if model.get("reasoning"):
-        cmd += ["--reasoning-format", "auto"]       # 思考は reasoning_content に分け、content には答えだけ
+    cmd = [str(exe), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(port), "-c", str(model.get("ctx") or N_CTX),
+           "-t", str(max(4, (os.cpu_count() or 8) // 2)), "--reasoning", "on" if model.get("reasoning") else "off",
+           "--reasoning-format", "auto"]            # 思考は reasoning_content に分け、content には答えだけ(要求ごとに enable_thinking で思考を足されても崩れない)
     if mmproj:
         cmd += ["--mmproj", str(mmproj)]
     if gpu and cpu_only:
@@ -559,8 +565,9 @@ class Llm:
     async def _spawn(self, exe: Path, gguf: Path, gpu: bool, cpu_only: bool, mmproj: Optional[Path]) -> None:
         """llama-server の子プロセスを起動し、応答するまで待つ。途中で終了したら LlmError(exited = True)。"""
         free = await asyncio.to_thread(smi_mib, "free") if gpu and not cpu_only else None
-        spec = LlmSpec(dir=exe.parent, port=self.port,
-                       cmd=build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model_of(self.cfg), free),
+        model = model_of(self.cfg)
+        spec = LlmSpec(dir=exe.parent, port=self.port, label=f"LLM({model['label']})",
+                       cmd=build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model, free),
                        env_add=dict(CPU_ONLY_ENV) if cpu_only else {})
         self._proc, self._gpu, self._cpu_only = procman.start(spec), gpu and not cpu_only, cpu_only    # Linux の PDEATHSIG のため、イベントループのスレッドから起動する
         self._with_projector = mmproj is not None
@@ -652,8 +659,20 @@ class Llm:
             base = await self.ensure_running()
             return await self._complete(base, [{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens, temperature)
 
-    async def _complete(self, base: str, messages: list, max_tokens: int, temperature: float) -> str:
+    def _payload(self, messages: list, max_tokens: int, temperature: float) -> dict:
+        """管理役自身の呼び出し(プロンプト強化・作詞・画像の説明・曲の聞き取り)は思考を使わない。思考 ON で起動したモデル(26B など)でも、
+        要求ごとに enable_thinking = false を渡す(思考が max_tokens を食いつぶして content が空になる。2026-12-03、E4B 思考 ON の曲の聞き取りで実際に起きた)。
+        制作エージェントは自分の要求で思考を使う(サーバの既定が ON)。"""
         payload = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature, "top_p": 0.95, "top_k": 64, "repeat_penalty": 1.1}
+        try:
+            if model_of(self.cfg).get("reasoning"):
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+        except LlmError:
+            pass
+        return payload
+
+    async def _complete(self, base: str, messages: list, max_tokens: int, temperature: float) -> str:
+        payload = self._payload(messages, max_tokens, temperature)
         try:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S, transport=self.transport) as c:
                 r = await c.post(base + "/v1/chat/completions", json=payload)

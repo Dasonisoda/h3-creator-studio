@@ -565,7 +565,23 @@ class UpscaleToolsTest(unittest.TestCase):
         self.assertIn("port = 8710", text)
         self.assertIn(f"data_dir = '{(root / 'outputs' / 'agent').resolve()}'", text)
         import tomllib
-        tomllib.loads(text)                                                          # TOML として読める
+        self.assertEqual(tomllib.loads(text)["llm"]["tools"], "core")                 # 小さい LLM(E4B / 12B)は 18 個に絞る
+        (root / "studio.local.toml").write_text('[llm]\nmodel = "26b-a4b"\n', encoding="utf-8")
+        self.assertNotIn("tools", S.agent_config_text(load_settings(root), "linux"))  # 26B A4B は全部
+
+    def test_migrate_agent_config_adds_core_tools_once(self):
+        import tempfile, tomllib
+        from studio.config import load_settings
+        root = Path(tempfile.mkdtemp())
+        (root / "studio.toml").write_text('port = 8700\n', encoding="utf-8")
+        cfg = load_settings(root)
+        conf = root / "config.toml"
+        conf.write_text('# setup --agent が書いた設定(YUZU Creator Agent)。\n\n[llm]\nprovider = "studio"\ntimeout_seconds = 600\n\n[studio]\nroot = "x"\nurl = "u"\n', encoding="utf-8")
+        self.assertTrue(S.migrate_agent_config(conf, cfg))
+        self.assertEqual(tomllib.loads(conf.read_text(encoding="utf-8"))["llm"]["tools"], "core")
+        self.assertFalse(S.migrate_agent_config(conf, cfg))                           # 2 回目は足さない
+        conf.write_text('[llm]\nprovider = "studio"\n[studio]\nroot = "x"\nurl = "u"\n', encoding="utf-8")
+        self.assertFalse(S.migrate_agent_config(conf, cfg))                           # 利用者が書いた設定には触らない
 
     def test_tiny_png_is_a_valid_image(self):
         from PIL import Image

@@ -89,7 +89,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "826d590c5f69727756c1b0ecfa83162a0fd8e13f"
+AGENT_COMMIT = "332e25a41eb46bf4bdb7b9a164b46e66851b4b22"
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
@@ -1682,9 +1682,29 @@ def agent_config_text(cfg: Settings, plat: str = None) -> str:
     port = cfg.component_port("agent", 8710)
     return (f"# setup --agent が書いた設定(YUZU Creator Agent)。LLM は YUZU Creator Studio の同梱 LLM を使う。\n"
             f"# 自分の LLM を使うなら provider を \"openai\" にして base_url / model / api_key_file を書く(setup を再実行しても上書きしない)。\n\n"
-            f"[llm]\nprovider = \"studio\"\ntimeout_seconds = 600\nmax_tokens = 8192\nretry_max_tokens = 16384\n\n"
+            f"[llm]\nprovider = \"studio\"\n{agent_tools_line(cfg)}timeout_seconds = 600\nmax_tokens = 8192\nretry_max_tokens = 16384\n\n"
             f"[studio]\nroot = '{root}'\nurl = \"http://127.0.0.1:{cfg.port}\"\n\n"
             f"[app]\nport = {port}\ndata_dir = '{data}'\n")
+
+
+def agent_tools_line(cfg: Settings) -> str:
+    """同梱 LLM が小さい(E4B / 12B)ときは、エージェントが LLM に出すツールを制作に要る 18 個に絞る(2026-12-03 の実測: 43 個だと
+    E4B は create_music_video を本文に書くだけで呼ばない。18 個なら呼ぶ)。26B A4B は全部で正確なので絞らない。"""
+    return "" if str(cfg.llm.get("model") or "e4b") == "26b-a4b" else "tools = \"core\"          # 小さい LLM 向けに 18 個に絞る(26B A4B なら消してよい)\n"
+
+
+def migrate_agent_config(conf: Path, cfg: Settings) -> bool:
+    """setup が書いた既存の config.toml に tools = "core" が無ければ足す(2.1.x 以前の setup --agent は書いていなかった)。
+    利用者が書き換えた設定(先頭の印が無い)には触らない。足したら True。"""
+    try:
+        text = conf.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    line = agent_tools_line(cfg)
+    if not text.startswith("# setup --agent が書いた設定") or not line or re.search(r"^\s*tools\s*=", text, re.M) or 'provider = "studio"\n' not in text:
+        return False
+    conf.write_text(text.replace('provider = "studio"\n', 'provider = "studio"\n' + line, 1), encoding="utf-8")
+    return True
 
 
 def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run) -> bool:
@@ -1713,7 +1733,7 @@ def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run)
         return False
     conf = d / "config.toml"
     if conf.is_file():
-        say(f"  設定はそのまま使います: {conf}")
+        say(f"  設定はそのまま使います: {conf}" + ("(tools = \"core\" を足しました)" if migrate_agent_config(conf, cfg) else ""))
     else:
         conf.write_text(agent_config_text(cfg, plat), encoding="utf-8")
         say(f"  設定を書きました: {conf}(LLM は studio の同梱 LLM)")
@@ -1856,8 +1876,8 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--agent", action="store_true", help="制作エージェント(YUZU Creator Agent、約 80MB。画面右上の「エージェント」)も入れる。"
                                                        "オプション無しでも、エンジンを入れるときに聞く")
     p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
-    p.add_argument("--llm-model", default="", choices=["", "e4b", "26b-a4b"],
-                   help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け。賢く、エージェントに向く)。"
+    p.add_argument("--llm-model", default="", choices=["", "e4b", "12b", "26b-a4b"],
+                   help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 12b(Gemma 4 12B、約 7.4GB。VRAM 8GB 級で E4B より正確)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け)。"
                         "studio.local.toml の [llm] model に書いて取得する")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
