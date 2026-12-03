@@ -474,6 +474,27 @@ Choosing a **Visual style** tells the direction-writing LLM to keep every scene 
 - When finished, the final video and **Save** appear.
 - Even if you restart the supervisor, unfinished projects remain as paused. **Resume** continues from where they left off.
 
+### Face check (optional tool)
+
+Checks whether each scene of a music video / short video shows the same person as the reference image, using **face-embedding distance
+(insightface ArcFace)** instead of eyesight. An AI agent judging by eye is unreliable (it once called a flower photo and a woman's frames "the
+same person"), so the numbers decide. With the tool installed it works in three places:
+
+- **Gate before starting**: when you start a music video / short video and no face is detected in the reference person image, the studio asks
+  "No face was detected… Use this image as the person anyway?" (stops a ten-minute render with a non-person reference). Anime styles and back views may
+  not be detected, so answer yes for a real character (API: `face_check: false`, MCP: `ignore_face_check: true`).
+- **Scene labels**: when a project completes, every scene is checked automatically and its row gets a **same / different / uncertain / no face /
+  no face in reference** badge (hover for the maximum similarity). The **Face check** button on the project panel re-runs it at any time. A retried
+  scene or a newly selected take loses its badge until the next check.
+- **Agents**: `check_character` returns the same numbers (API `POST /api/mv/<project>/facecheck`, also `/api/short/...`).
+
+- Install: `.\setup.bat --only facecheck` (Linux: `./setup.sh --only facecheck`). Puts insightface, onnxruntime and OpenCV (about 150MB) in
+  `components/facecheck/.venv`; the model (buffalo_l, about 280MB) is downloaded into `components/facecheck/models` on the first check. Runs on the CPU.
+  On Windows, building insightface may need the C++ build tools; if it will not install, point `[facecheck] python` in `studio.local.toml` at a Python that has insightface.
+- Result per scene: `sim_max` (highest cosine similarity over the frames) and a verdict — `same` (>= 0.45) / `different` (<= 0.25) / `uncertain` /
+  `no_face` (no face in the frames) / `no_reference_face` (the reference image has no face). Six frames per scene, a few seconds each.
+- Measured (2026-12-02): scenes with the same person score 0.60–0.91, scenes with a different person −0.05–0.16 (below the 0.25 threshold), and a non-person reference gives `no_reference_face`. Profiles and small faces score lower, so read the maximum, not the mean.
+
 ### Retrying individual scenes
 
 Each scene row shows the time, length, a **Vocal** (歌唱) or **Instrumental** (器楽) badge, state (**Waiting** (待機) / **Generating** (生成中) / **Done** (完了) / **Failed**), seed, generation time, and peak VRAM.

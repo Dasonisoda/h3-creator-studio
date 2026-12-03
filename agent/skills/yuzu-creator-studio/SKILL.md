@@ -96,6 +96,8 @@ One 5-15 second clip with sound (for a whole song, use a music video).
    - For a vertical project write the direction as a tall composition: foreground at the bottom, what rises behind it, sky or ceiling in the upper part; the camera looks along a street, a pier or a corridor, or tilts up. Never write "wide view", "panorama" or "skyline", never write "not rotated" / "not sideways" (H3 has no negative prompt and rotates anyway), and avoid "centered horizontally" / "above and behind". This fixes a scene that came out rotated.
    - To change several scenes, call `retry_scene ... render=false` for each (nothing renders yet), then `control_project action="resume"` once.
    - When it is done (`wait_for_project`), check it with `preview_scenes scenes=[N]` (`frames=8` if it has vehicles or large motion) before showing the user.
+   - For "is it the same person as the reference?" call `check_character` (face embeddings) and use its verdict / sim_max; do not decide identity from the frames by eye. `no_reference_face` means the reference image is not a face — say so instead of calling the character consistent.
+   - If `create_music_video` / `create_short_video` is refused with "no face detected in the reference image", tell the user; retry with `ignore_face_check=true` only when they confirm the image really is the character (anime styles may not be detected).
    - With no direction and no seed, you get a new take of the same direction.
    - When every scene is done, the video is reassembled automatically. Earlier versions stay in the gallery.
 

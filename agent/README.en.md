@@ -91,6 +91,7 @@ If `mcp` is not installed, the server stops and the agent's MCP log shows the co
 | `list_scene_takes` | List saved takes and the active take for one MV or short scene. Pass one or two IDs in `preview_ids` to compare their frames |
 | `select_scene_take` | Select a saved take without regeneration. If all scenes are ready, the project reassembles |
 | `control_project` | Pause, resume, cancel or reassemble |
+| `check_character` | Compares the reference person image with frames of each scene by face embeddings (insightface): per scene sim_max and same / different / uncertain / no_face / no_reference_face. Base identity judgements on this, not on eyesight. Needs `setup --only facecheck` |
 
 Example instruction: "Make a 16:9 music video from the newest song in the gallery and the image of the woman in the cafe. When it is done, redo only scene 3 with a slower camera."
 

@@ -91,6 +91,7 @@ Windows(PowerShell):
 | `list_scene_takes` | MV・ショート動画の1シーンの保存済みテイクと採用中のIDを返す。比較したい1〜2件のIDを `preview_ids` に渡すと、コマを並べた画像も返す |
 | `select_scene_take` | 保存済みテイクを採用する。全シーンが揃っていれば再結合する。テイクの再生成は不要 |
 | `control_project` | 一時停止・再開・中止・結合し直す |
+| `check_character` | 参照人物画像と各シーンのコマの顔を、顔の埋め込み(insightface)で照合する。シーンごとに sim_max と same / different / uncertain / no_face / no_reference_face。人物の同一性はこれを根拠に(エージェントの目は当てにならない)。`setup --only facecheck` が要る |
 
 指示の例: 「ギャラリーの最新の曲と、カフェの女性の画像で 16:9 の MV を作って。できたら 3 番目のシーンだけ、カメラをもっとゆっくりにしてやり直して」
 

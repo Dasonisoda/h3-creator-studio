@@ -30,6 +30,8 @@ function videoSize(aspect, quality, cw, ch) {
 
 // JSON の API を呼ぶ(失敗は、サーバの日本語の理由を載せた Error。HTTP の状態は .status に入れる)。
 // 理由が無い失敗(入力の形の誤り 422 以外。サーバの落ち・中継の HTML など)は、通信の失敗として状態の番号を出す
+const FACE_LABEL = { same: "同一", different: "別人", uncertain: "不明", no_face: "顔なし", no_reference_face: "参照に顔なし" };    // 顔照合の札(使う所で t() を通す) // i18n-skip
+
 async function apiJson(url, method = "GET", body) {
   const r = await fetch(url, { method, headers: langHeaders(body ? { "Content-Type": "application/json" } : undefined), body: body ? JSON.stringify(body) : undefined });
   const js = await r.json().catch(() => ({}));
@@ -251,6 +253,8 @@ function makeProjectPanel(cfg) {
         ? { ...(cfg.finalAudio ? { final_audio: ui.audio.value } : {}), ...(cfg.subtitles && !ui.subs.hidden ? { subtitles: ui.subs.firstChild.checked } : {}) } : undefined),
         t("いまのクリップをつなぎ直して、新しい {noun} を作ります", { noun: cfg.noun })),
       remove: button(t("削除"), () => removeProjects([v.id]), t("この制作とクリップを消します(完成した {noun} も消すかは、確認で選べます)", { noun: cfg.noun })),
+      facecheck: button(t("顔照合"), () => act(`${base}/facecheck`, "POST", {}),
+        t("参照人物画像と各シーンの顔を照合して、シーンごとに同じ人物か(same / different / uncertain)の札を付けます(顔照合の道具が要ります)")),
     };
     const head = el("div", "mvhead");
     const title = el("div", "mvtitle");
@@ -274,7 +278,7 @@ function makeProjectPanel(cfg) {
       box.onchange = () => { ui.subsTouched = true; };
     }
     const b = ui.btns;
-    btns.append(b.pause, b.resume, b.cancel, ...(ui.audio ? [ui.audio] : []), ...(ui.subs ? [ui.subs] : []), b.reassemble, b.remove);
+    btns.append(b.pause, b.resume, b.cancel, ...(ui.audio ? [ui.audio] : []), ...(ui.subs ? [ui.subs] : []), b.reassemble, b.facecheck, b.remove);
     head.append(title, ui.msg, ui.bar, ui.meta, ui.err, ui.actionErr, ui.auto, btns);
 
     ui.final = el("div", "mvfinal");
@@ -306,7 +310,9 @@ function makeProjectPanel(cfg) {
     row.kind = el("span", "badge");
     row.time = el("span", "mvs-time");
     row.meta = el("span", "mvs-meta");
-    head.append(el("b", "", t("シーン {n}", { n: s.index })), row.time, row.kind, row.status, row.meta);
+    row.face = el("span", "badge face");      // 顔照合の結果(studio/facecheck.py。無ければ隠す)
+    row.face.hidden = true;
+    head.append(el("b", "", t("シーン {n}", { n: s.index })), row.time, row.kind, row.status, row.face, row.meta);
     const body = el("div", "mvs-body");
     row.video = el("video", "mvs-video");
     row.video.controls = true;
@@ -447,6 +453,14 @@ function makeProjectPanel(cfg) {
       .filter(Boolean).join(" · ");
     row.err.hidden = !s.error;
     row.err.textContent = s.error || "";
+    const face = s.face && s.face.verdict ? s.face : null;
+    row.face.hidden = !face;
+    if (face) {
+      row.face.className = "badge face " + face.verdict;
+      row.face.textContent = t(FACE_LABEL[face.verdict] || face.verdict);
+      row.face.title = t("顔照合: 参照人物画像との顔の類似(最大 {max}、顔のあったコマ {found}/{frames})。same = 同じ人物、different = 別人、uncertain = 判定不能",
+        { max: face.sim_max == null ? "-" : (+face.sim_max).toFixed(2), found: face.found, frames: face.frames });
+    }
     row.el.style.setProperty("--ar", `${v.params.width} / ${v.params.height}`);       // 小さい動画の縦横比(縦長の動画は縦長に)
     if (s.clip_url) {
       row.video.hidden = false;
@@ -508,6 +522,7 @@ function makeProjectPanel(cfg) {
     b.resume.hidden = !["paused", "failed", "cancelled"].includes(v.state);
     b.cancel.hidden = !(live || v.state === "paused");
     b.reassemble.hidden = !(done && !v.job_id && ["completed", "paused", "failed", "cancelled"].includes(v.state));
+    b.facecheck.hidden = !(v.scenes.some((s) => s.status === "done") && !v.job_id);
     if (ui.audio) {
       ui.audio.hidden = b.reassemble.hidden;
       if (!ui.audioTouched) ui.audio.value = pr.final_audio === "none" ? "none" : "auto";      // 触るまでは、この制作の設定に合わせる

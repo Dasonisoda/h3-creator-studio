@@ -65,7 +65,8 @@ generate_image, or upload_media), then create_music_video, then wait_for_project
 (spoken by text-to-speech) and up to 4 images (role "person" = the speaker, "scenery" = places and objects).
 Generation is slow on small GPUs (a 30-second music video takes about 6 minutes on a 96GB GPU and about 20 minutes on an 8-12GB GPU), so
 start the work, tell the user, and check back with wait_for_project / get_project instead of blocking for long.
-Before calling a video done, look at it with preview_scenes (frames of every scene) and check it.
+Before calling a video done, look at it with preview_scenes (frames of every scene) and check it; for whether the person is the
+same as the reference image, use check_character (face embeddings) rather than judging by eye.
 The human stays in charge of taste: show the user the result (file paths are local files they can open), and when they want changes,
 use retry_scene with a new direction for that scene (get_project include_prompts=true shows each scene's direction) rather than
 starting over; to change several scenes, pass render=false to each and then control_project action="resume" once. The studio wraps a direction in MiniMax's official H3 prompt format (the h3-prompt-writing skill in
@@ -470,27 +471,33 @@ async def listen_song(song_id: str) -> dict:
 
 async def create_music_video(song_id: str, image_id: str, character: str = "", concept: str = "", aspect: str = "16:9",
                              quality: str = "fast", lipsync: bool = True, style: str = "none", background_text: str = "auto",
-                             seed: Optional[int] = None) -> dict:
+                             seed: Optional[int] = None, ignore_face_check: bool = False) -> dict:
     """Start a music video from a song (gallery audio id) and one character image (gallery image id). The studio splits the song
     into 5-10 second scenes, writes the direction with its LLM and renders each scene with MiniMax-H3; with lipsync=true the
     character sings the vocals. aspect: 16:9, 9:16, 1:1, 4:5 or 5:4. quality: low (512px), fast (768px), standard (1024px), high.
     style: none, real, cinema, drama, anime, illust, sketch, watercolor, oil, cg3d. character / concept override the
-    automatic descriptions (look of the person / world of the song). Returns the project; follow it with wait_for_project."""
+    automatic descriptions (look of the person / world of the song). If the studio's face-check tool finds no face in the image,
+    the request is refused (409) so that a non-person image is not used by mistake; ask the user, and pass ignore_face_check=true
+    only when they confirm the image really is the character (anime styles may not be detected). Returns the project; follow it
+    with wait_for_project."""
     body = {"song_id": song_id, "image_id": image_id, "character": character, "concept": concept, "aspect": aspect,
-            "quality": quality, "lipsync": lipsync, "style": style, "background_text": background_text, "seed": seed}
+            "quality": quality, "lipsync": lipsync, "style": style, "background_text": background_text, "seed": seed,
+            "face_check": not ignore_face_check}
     return project_view(await client.call("POST", "/api/mv", json=body))
 
 
 async def create_short_video(story: str = "", narration: str = "", song_id: str = "", images: Optional[list[dict]] = None,
                              aspect: str = "9:16", quality: str = "fast", length_s: Optional[float] = None, subtitles: bool = True,
-                             style: str = "none", final_audio: str = "auto") -> dict:
+                             style: str = "none", final_audio: str = "auto", ignore_face_check: bool = False) -> dict:
     """Start a short story video. story: what happens (any language). narration: words to be spoken by text-to-speech (the
     person image, if any, lip-syncs them; without a person it becomes an off-screen voice-over). song_id: background music.
     images: up to 4 items like {"id": "<gallery image id>", "role": "person" | "scenery", "description": "optional"}
     (one person at most). length_s: length when there is neither song nor narration (30 s or more). subtitles burns the
-    narration in as captions. Returns the project; follow it with wait_for_project."""
+    narration in as captions. A "person" image with no detectable face is refused (409) unless ignore_face_check=true (see
+    create_music_video). Returns the project; follow it with wait_for_project."""
     body = {"story": story, "narration": narration, "song_id": song_id, "images": images or [], "aspect": aspect,
-            "quality": quality, "length_s": length_s, "subtitles": subtitles, "style": style, "final_audio": final_audio}
+            "quality": quality, "length_s": length_s, "subtitles": subtitles, "style": style, "final_audio": final_audio,
+            "face_check": not ignore_face_check}
     return project_view(await client.call("POST", "/api/short", json=body))
 
 
@@ -673,10 +680,26 @@ async def select_scene_take(project_id: str, index: int, take_id: str, kind: str
     return {**project_view(proj), "active_take_id": take_id}
 
 
+async def check_character(project_id: str, kind: str = "mv", scenes: Optional[list[int]] = None, frames: int = 6) -> dict:
+    """Deterministic face check of a music video / short video: compares the project's reference person image with frames of each
+    finished scene using a face-embedding model (insightface ArcFace), not the LLM's eyes. Returns per scene: sim_max / sim_mean
+    (cosine similarity), found (frames with a face), multi (frames with 2+ faces) and a verdict: "same" (sim_max >= 0.45),
+    "different" (<= 0.25), "uncertain" (between), "no_face" (no face in the frames) or "no_reference_face" (the reference image
+    has no face, e.g. it is not a person). Use these numbers as the basis for identity judgements in record_scene_check; look at
+    preview_scenes only for composition and action. Needs the face-check tool installed in the studio (setup --only facecheck)."""
+    body = {"scenes": [int(i) for i in scenes] if scenes else None, "frames": int(frames)}
+    r = await client.call("POST", f"/api/{_kind(kind)}/{project_id}/facecheck", json=body, timeout=900.0)
+    out = {"project_id": project_id, "image_id": r.get("image_id"), "reference_face_found": bool(r.get("reference", {}).get("found")),
+           "thresholds": r.get("thresholds"), "scenes": [{k: v for k, v in s.items() if k != "sims"} for s in r.get("scenes", [])]}
+    if not out["reference_face_found"]:
+        out["note"] = "The reference image contains no detectable face, so identity cannot be checked; do not call the character consistent."
+    return out
+
+
 TOOLS = (studio_status, list_media, upload_media, delete_media, enhance_prompt, generate_image, generate_video, generate_music,
          list_speakers, generate_speech, get_job, cancel_job, listen_song,
          create_music_video, create_short_video, list_projects, get_project, wait_for_project, preview_scenes, retry_scene,
-         list_scene_takes, select_scene_take, control_project)
+         list_scene_takes, select_scene_take, control_project, check_character)
 
 
 def build_server():

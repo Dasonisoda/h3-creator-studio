@@ -270,10 +270,11 @@
     creating = true;
     updateGo();
     try {
-      const js = await api("/api/mv", "POST", { song_id: song.id, image_id: image.id, character: mvp("char").value.trim(), concept: mvp("concept").value.trim(),
+      const body = { song_id: song.id, image_id: image.id, character: mvp("char").value.trim(), concept: mvp("concept").value.trim(),
         aspect: mvp("aspect").value, quality: mvp("quality").value, width: customSize() ? +mvp("cw").value : null, height: customSize() ? +mvp("ch").value : null,
         min_s: min, max_s: max, seed, background_text: mvp("bgtext").value, style: mvp("style").value,
-        lipsync: mvp("lipsync").value !== "false" });
+        lipsync: mvp("lipsync").value !== "false" };
+      const js = await createWithFaceGate("/api/mv", body);
       await select(js.id);
     } catch (e) {
       showMsg(t("MV を始められませんでした: {err}", { err: e.message || e }));

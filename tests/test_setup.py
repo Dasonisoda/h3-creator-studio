@@ -548,6 +548,7 @@ class UpscaleToolsTest(unittest.TestCase):
         self.assertEqual(S.split_upscale("upscale-rtxvsr, h3 ,upscale-realesrgan"), (["rtxvsr", "realesrgan"], "h3"))
         self.assertEqual(S.split_upscale("upscale-realesrgan"), (["realesrgan"], ""))
         self.assertEqual(S.split_upscale(""), ([], ""))
+        self.assertEqual(S.split_upscale("facecheck,h3"), (["facecheck"], "h3"))      # 顔照合の道具も同じ経路
 
     def test_tiny_png_is_a_valid_image(self):
         from PIL import Image

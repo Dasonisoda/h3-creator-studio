@@ -432,6 +432,45 @@ class MvApiTest(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("どちらか一方", r.json()["detail"])
 
+    def test_face_gate_refuses_a_reference_without_a_face_unless_told_otherwise(self):
+        from studio import facecheck
+        async def no_face(path, settings=None): return {"found": False, "faces": 0}
+        with mock.patch.object(facecheck, "available", lambda settings=None: True), mock.patch.object(facecheck, "check_image_async", no_face):
+            r = self.client.post("/api/mv", json=self.body())
+            self.assertEqual(r.status_code, 409, r.text)
+            self.assertIn("顔が検出できません", r.json()["detail"])
+            r = self.client.post("/api/mv", json={**self.body(), "face_check": False})       # 確認のうえ外して送り直す
+            self.assertEqual(r.status_code, 200, r.text)
+            r = self.client.post("/api/facecheck/image", json={"image_id": self.image["id"]})
+            self.assertEqual(r.json(), {"available": True, "found": False, "faces": 0})
+        with mock.patch.object(facecheck, "available", lambda settings=None: False):          # 道具が無ければ今までどおり通る
+            self.assertEqual(self.client.post("/api/mv", json=self.body()).status_code, 200)
+            self.assertEqual(self.client.post("/api/facecheck/image", json={"image_id": self.image["id"]}).json()["available"], False)
+
+    def test_facecheck_stores_scene_labels(self):
+        from studio import facecheck
+        pid = self.with_scenes(state="completed")
+        work = self.root / "mv" / pid                                               # シーンの動画(中身は何でもよい。照合は偽物)
+        work.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2, 3):
+            (work / mv.scene_clip_name(i)).write_bytes(b"mp4")
+        async def fake(reference, clips, frames=6, settings=None):
+            return {"reference": {"found": True, "faces": 1}, "thresholds": {"same": 0.45, "different": 0.25},
+                    "scenes": [{"index": i, "frames": 6, "found": 6, "multi": 0, "sim_max": 0.6 if i != 2 else 0.1, "sim_mean": 0.5, "sims": [0.6],
+                                "verdict": "same" if i != 2 else "different"} for i, _ in clips]}
+        with mock.patch.object(facecheck, "available", lambda settings=None: True), mock.patch.object(facecheck, "check_scenes_async", fake):
+            r = self.client.post(f"/api/mv/{pid}/facecheck", json={})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([s["verdict"] for s in r.json()["scenes"]], ["same", "different", "same"])
+        faces = [s["face"] for s in self.client.get(f"/api/mv/{pid}").json()["scenes"]]
+        self.assertEqual([f["verdict"] for f in faces], ["same", "different", "same"])
+        self.assertNotIn("sims", faces[0])
+        with mock.patch.object(facecheck, "available", lambda settings=None: True):
+            r = self.client.post(f"/api/mv/{pid}/facecheck", json={"scenes": [99]})
+            self.assertEqual(r.status_code, 400)                                   # 無いシーン番号 → 照合できるシーンが無い
+        with mock.patch.object(facecheck, "available", lambda settings=None: False):
+            self.assertEqual(self.client.post(f"/api/mv/{pid}/facecheck", json={}).status_code, 503)
+
     def test_retry_scene_without_render_only_saves_the_change(self):
         pid = self.with_scenes(state="completed")
         r = self.client.post(f"/api/mv/{pid}/scenes/3/retry", json={"direction": "Wide shot of the harbor.", "render": False})

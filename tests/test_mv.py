@@ -22,6 +22,10 @@ def png_bytes(size=(64, 48)) -> bytes:
     return buf.getvalue()
 
 
+async def _record(store, pid):
+    store.append(pid)
+
+
 class FakeSched:
     """ensure の代わり(H3 は、いつでも載っている)。hold を渡すと、それがセットされるまで H3 の準備を「準備中」のまま止める。"""
 
@@ -667,6 +671,24 @@ class RetryTest(MvBase):
         await self.until_state(pid, "completed")
         self.assertEqual([e for e in self.log if e[0] == "scene"], [("scene", 1), ("scene", 2), ("scene", 1), ("scene", 3)])
 
+    async def test_scene_faces_are_stored_and_cleared_by_retry_and_take_selection(self):
+        pid = await self.completed()
+        fired = []
+        self.director.completed_hooks.append(lambda p: _record(fired, p))
+        view = self.director.set_scene_faces(pid, {1: {"verdict": "same", "sim_max": 0.7}, 2: {"verdict": "different", "sim_max": 0.1}})
+        self.assertEqual([s.get("face") for s in view["scenes"]], [{"verdict": "same", "sim_max": 0.7}, {"verdict": "different", "sim_max": 0.1}, None])
+        self.director.retry_scene(pid, 1, seed=5)                                  # やり直すと、そのシーンの札は消える
+        await self.until_state(pid, "completed")
+        faces = [s.get("face") for s in self.director.view(pid)["scenes"]]
+        self.assertIsNone(faces[0])
+        self.assertEqual(faces[1], {"verdict": "different", "sim_max": 0.1})
+        await asyncio.sleep(0.05)
+        self.assertEqual(fired, [pid])                                            # 完了のフックが 1 回呼ばれた
+        takes = self.director.list_takes(pid, 2)["takes"]
+        if len(takes) > 1:
+            self.director.select_take(pid, 2, takes[0]["id"])
+            self.assertIsNone(self.director.view(pid)["scenes"][1].get("face"))
+
     async def test_retry_resumes_a_failed_project(self):
         self.start()
         self.failing["scene3"] = 1
@@ -922,7 +944,7 @@ class ViewTest(MvBase):
         self.assertGreater(v["progress"], 0.07 + 0.9 * 8 / 21)
         s1, s2, s3 = v["scenes"]
         self.assertEqual(set(s1), {"index", "start", "end", "duration", "kind", "vocal_ratio", "prompt", "direction", "emotion", "seed", "status", "elapsed_s",
-                                   "peak_vram_gb", "error", "clip_url", "thumb_url", "active_take_id", "takes", "job_status"})
+                                   "peak_vram_gb", "error", "face", "clip_url", "thumb_url", "active_take_id", "takes", "job_status"})
         self.assertEqual((s1["status"], s1["kind"], s1["prompt"], s1["seed"], s1["elapsed_s"], s1["peak_vram_gb"]), ("done", "vocal", "prompt 1", 1001, 1.5, 8.0))
         self.assertTrue(s1["clip_url"].startswith(f"/outputs/mv/{pid}/scene_001.mp4?v="))
         self.assertEqual((s1["thumb_url"], s1["job_status"]), (None, None))

@@ -82,7 +82,9 @@ MV_LABEL = "MV の音声処理の道具(Demucs + librosa、CPU 版 torch)"
 
 # 編集タブの書き出しの AI 拡大の道具(v1.3.0)。エンジンでも MV の道具でもなく、既定では入れない(--only upscale-<方式> と書いたときだけ。
 # 画面の「入れる」も同じコマンドを動かす)。置き場所・方式の一覧・GPU の条件は studio/upscale.py が唯一の出どころ
-UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr", "upscale-seedvr2": "seedvr2"}
+UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr", "upscale-seedvr2": "seedvr2",
+                   "facecheck": "facecheck"}      # facecheck は拡大でなく顔照合(studio/facecheck.py)だが、同じ「任意の道具」として扱う
+TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 RTXVSR_TORCH = ["torch==2.11.0"]                     # Blackwell(sm_120)まで動く CUDA 12.8 版。この組み合わせで実機確認(2026-11-29)
 NVIDIA_INDEX = "https://pypi.nvidia.com"            # nvidia-vfx の本体(PyPI のものは、ここから取ってくる中継だけ)
@@ -1666,9 +1668,38 @@ def setup_seedvr2(cfg: Settings, plat: str = None, smi: Callable = None, run: Ca
     return True
 
 
+def setup_facecheck(cfg: Settings, plat: str = None, run: Callable = subprocess.run) -> bool:
+    """顔照合の道具(insightface + onnxruntime + OpenCV)を <facecheck tools_dir>/.venv に入れる(studio/facecheck.py)。CPU で動く。
+    モデル(buffalo_l、約 280MB)は初回の照合で <tools_dir>/models に取得される。"""
+    from studio import facecheck
+    py = facecheck.python_path(cfg, plat)
+    if str(cfg.facecheck.get("python") or "").strip():
+        say(f"  [facecheck] python が設定されています: {py}" + ("(読み込めます)" if facecheck.ready(py, run) else "(insightface を読み込めません)"))
+        return facecheck.ready(py, run)
+    if facecheck.ready(py, run):
+        say(f"  準備済みです: {py}")
+        return True
+    if not ensure_uv_on_path():
+        say("uv が見つかりません。setup.sh / setup.bat から実行してください(uv を入れます)。")
+        return False
+    say("  ※ 約 150MB のダウンロード(onnxruntime・OpenCV・insightface)。Windows では insightface のビルドに C++ のビルドツールが要ることがあります")
+    venv = facecheck.tools_dir(cfg) / ".venv"
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    for desc, argv in facecheck.install_steps(cfg, plat):
+        if not run_step(Step(desc, argv), venv.parent):
+            return False
+    if not facecheck.ready(py, run):
+        say("失敗しました: 入れ終わりましたが、insightface / onnxruntime / cv2 を読み込めません")
+        return False
+    say(f"  入りました: {py}")
+    return True
+
+
 def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> bool:
     from studio import upscale
     say(f"\n>>> 編集タブの AI 拡大の道具: {upscale.METHODS[method]['ja']}(置き場所 {upscale.tools_dir(cfg)})")
+    if method == "facecheck":
+        return setup_facecheck(cfg)
     if method == "realesrgan":
         return setup_realesrgan(cfg)
     if method == "seedvr2":
@@ -1833,7 +1864,7 @@ def _main(argv: list = None) -> int:
         return 2
     want_llm = args.llm or llm_only
     models = not args.no_models
-    say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + (['llm'] if want_llm else []) + ['upscale-' + m for m in ups])}"
+    say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + (['llm'] if want_llm else []) + [TOOL_LABELS[m] for m in ups])}"
         + ("   [環境だけ。モデルは取得しません]" if not models else ""))
 
     # 重みの置き場所(--storage)。外付けは、確かめてから [storage] を書き、この実行で入れるものの準備を倉庫に向ける。local は終わってから書く

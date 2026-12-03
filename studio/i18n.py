@@ -173,6 +173,14 @@ EN = {
         "In use by an edit project. Remove it from the clips / song first, or delete the project",
     "{}制作{}で使っています。先に制作を削除してください": "In use by the {0} project {1}. Delete the project first",
     "その生成物は見つかりません": "That output was not found",
+    "顔照合の道具が入っていません(setup --only facecheck で入れるか、studio.local.toml の [facecheck] python を設定してください)":
+        "The face-check tool is not installed (install it with setup --only facecheck, or set [facecheck] python in studio.local.toml)",
+    "この制作には参照人物画像がありません": "This project has no reference person image",
+    "参照人物画像がギャラリーにありません(削除されたかもしれません)": "The reference person image is not in the gallery (it may have been deleted)",
+    "照合できる完成したシーンがありません": "No finished scenes to check",
+    "参照人物画像に顔が検出できません(アニメ調や後ろ姿では検出できないことがあります)。人物の画像で間違いなければ、確認のうえ face_check を外してもう一度":
+        "No face was detected in the reference person image (anime styles and back views may not be detected). If it really is the person, confirm and retry with face_check off",
+    "その画像は見つかりません": "That image was not found",
     "画像・動画・音声のファイルだけ取り込めます: {}": "Only image, video and audio files can be imported: {0}",
     "{} を読み込めません: {}": "Cannot read {0}: {1}",
 

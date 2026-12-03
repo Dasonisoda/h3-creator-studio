@@ -182,6 +182,19 @@ async function previewVoice(styleId, speed, button, note) {
   }
 }
 
+// MV・ショート動画を始める。参照人物画像に顔が無いと管理役が 409 で断るので、確認して(人物の画像なら)face_check を外して送り直す。
+async function createWithFaceGate(path, body) {
+  try {
+    return await apiJson(path, "POST", body);
+  } catch (e) {
+    if (e.status !== 409 || !/顔|face/i.test(String(e.message))) throw e;
+    if (!window.confirm(t("参照人物画像に顔が検出できませんでした(アニメ調や後ろ姿では検出できないことがあります)。この画像を人物として使って続けますか?"))) {
+      throw new Error(t("取りやめました"));
+    }
+    return apiJson(path, "POST", { ...body, face_check: false });
+  }
+}
+
 function qualityForVram(totalMib) {
   if (!totalMib) return "fast";
   if (totalMib >= 16 * 1024) return "standard";

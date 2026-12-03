@@ -43,6 +43,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 syst
 .badge.ready { background: #16382a; color: var(--ok); }
 .badge.starting, .badge.stopping, .badge.unloaded { background: #3a2d12; color: var(--warn); }
 .badge.error { background: #3d1a18; color: var(--err); }
+.badge.face.same { background: #16382a; color: var(--ok); }                 /* 顔照合(web/project.js): 同じ人物 */
+.badge.face.different { background: #3d1a18; color: var(--err); }           /* 別人 */
+.badge.face.uncertain, .badge.face.no_face, .badge.face.no_reference_face { background: #3a2d12; color: var(--warn); }
 .tag { font-size: 11px; padding: 0 6px; border-radius: 3px; background: var(--accent); color: #fff; }
 .tag.ext { background: var(--bar); color: var(--muted); }
 .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 90px; }

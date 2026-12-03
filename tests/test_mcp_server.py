@@ -68,7 +68,7 @@ class McpServerTest(unittest.TestCase):
         server = ms.build_server()
         tools = asyncio.run(server.list_tools())
         self.assertEqual([t.name for t in tools], [f.__name__ for f in ms.TOOLS])
-        self.assertEqual(len(tools), 23)
+        self.assertEqual(len(tools), 24)
         self.assertTrue(all(t.description for t in tools))
         self.assertIn("retry_scene", server.instructions)
         gen = next(t for t in tools if t.name == "generate_image")
@@ -242,6 +242,30 @@ class McpServerTest(unittest.TestCase):
             asyncio.run(ms.delete_media([]))
         with self.assertRaises(ms.StudioError):
             asyncio.run(ms.delete_media(["x"] * (ms.DELETE_MAX + 1)))
+
+    def test_create_tools_send_the_face_gate_flag(self):
+        self.use({("POST", "/api/mv"): {"id": "p9", "state": "analyzing"}, ("POST", "/api/short"): {"id": "s9", "state": "analyzing"}})
+        asyncio.run(ms.create_music_video("song", "img"))
+        self.assertTrue(self.studio.calls[0][2]["face_check"])
+        asyncio.run(ms.create_music_video("song", "img", ignore_face_check=True))
+        self.assertFalse(self.studio.calls[1][2]["face_check"])
+        asyncio.run(ms.create_short_video(story="x", images=[{"id": "img", "role": "person"}]))
+        self.assertTrue(self.studio.calls[2][2]["face_check"])
+
+    def test_check_character_summarises_face_check(self):
+        self.use({("POST", "/api/mv/p1/facecheck"): {"project_id": "p1", "image_id": "img", "reference": {"found": True, "faces": 1},
+                  "thresholds": {"same": 0.45, "different": 0.25},
+                  "scenes": [{"index": 1, "frames": 6, "found": 6, "multi": 0, "sim_max": 0.61, "sim_mean": 0.5, "sims": [0.5, 0.61], "verdict": "same"},
+                             {"index": 2, "frames": 6, "found": 5, "multi": 1, "sim_max": 0.12, "sim_mean": 0.1, "sims": [0.1], "verdict": "different"}]}})
+        v = asyncio.run(ms.check_character("p1", scenes=[1, 2]))
+        self.assertEqual(self.studio.calls[0][2], {"scenes": [1, 2], "frames": 6})
+        self.assertEqual([(s["index"], s["verdict"]) for s in v["scenes"]], [(1, "same"), (2, "different")])
+        self.assertNotIn("sims", v["scenes"][0])
+        self.assertTrue(v["reference_face_found"])
+        self.use({("POST", "/api/short/s1/facecheck"): {"project_id": "s1", "reference": {"found": False, "faces": 0}, "scenes": []}})
+        v = asyncio.run(ms.check_character("s1", kind="short"))
+        self.assertFalse(v["reference_face_found"])
+        self.assertIn("no detectable face", v["note"])
 
     def test_generate_speech_picks_the_voice(self):
         voices = [{"style_id": 888753760, "label": "Anneli / ノーマル"}, {"style_id": 888753761, "label": "Anneli / 通常"},

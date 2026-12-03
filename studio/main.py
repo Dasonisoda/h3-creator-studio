@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import angles, edition, editclip, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import angles, edition, editclip, facecheck, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, all_specs
 from . import __version__
@@ -34,7 +34,7 @@ from .handlers import HANDLERS
 from .jobs import TERMINAL, Ctx, JobRunner, should_free_cpu, total_ram_bytes
 from .ledger import Ledger
 from .llm import Llm, LlmError
-from .mv import Director, concept_from_song, pick_image, pick_song, song_has_info
+from .mv import Director, concept_from_song, pick_image, pick_song, song_has_info, take_file
 from .mv import description_prompt as mv_description_prompt
 from .mvdescribe import describe_character, listen_song, propose_concept
 from .presets import PresetError
@@ -94,6 +94,8 @@ async def lifespan(app: FastAPI):
     app.state.mv = director = Director(runner, ledger, OUTPUTS_DIR)
     director.restore()       # 再起動で途切れた MV の制作は、一時停止にして残す
     app.state.short = short_director = ShortDirector(runner, ledger, OUTPUTS_DIR)
+    director.completed_hooks.append(lambda pid: _auto_facecheck(director, pid))             # 完成したら顔照合して札を出す(道具があれば)
+    short_director.completed_hooks.append(lambda pid: _auto_facecheck(short_director, pid))
     short_director.restore()       # ショート動画も同じ
     app.state.samples = samples.load_samples()      # 同梱のサンプル(samples/*/sample.json)。読めないものは警告を出して飛ばす
     app.state.edit = EditManager(runner, ledger, OUTPUTS_DIR, settings)      # 編集タブ(ジョブは再起動で消えるので、復元するものは無い)
@@ -485,6 +487,7 @@ class MvIn(BaseModel):
     background_text: str = "auto"  # 背景の文字の扱い: auto / large / none(画面には出さない)
     style: str = "none"            # 画風(studio/styles.py の id。none は足さない)
     lipsync: bool = True           # 歌わせる(リップシンク)か、歌わせない(イメージ MV。H3 に音声を渡さない)か
+    face_check: bool = True        # 始める前に参照人物画像に顔があるか確かめる(顔照合の道具があるとき)。無ければ 409 で断る。画面は確認のうえ false で再送
 
 
 class MvRetryIn(BaseModel):
@@ -790,11 +793,73 @@ def api_mv_list(limit: int = 100):
     return [_mv_public(v) for v in app.state.mv.list(max(1, min(limit, 500)))]
 
 
+NO_FACE_MESSAGE = "参照人物画像に顔が検出できません(アニメ調や後ろ姿では検出できないことがあります)。人物の画像で間違いなければ、確認のうえ face_check を外してもう一度"
+
+
+async def _face_gate(image_id: Optional[str], enabled: bool) -> None:
+    """制作を始める前の門番: 顔照合の道具があれば、参照人物画像に顔があるかを 1 枚だけ確かめ、無ければ 409 で断る(10 分の生成の前に止める。
+    2026-12-02 に花の写真を参照にした MV が作られた)。道具が無い・画像が読めない・照合に失敗したときは黙って通す(今までどおり)。"""
+    if not enabled or not image_id or not facecheck.available():
+        return
+    rec = app.state.ledger.get_output(image_id)
+    if rec is None or rec.get("kind") != "image":
+        return
+    try:
+        res = await facecheck.check_image_async(app.state.ledger.abs_path(rec["path"]))
+    except RuntimeError as e:
+        log.warning("顔照合の門番を飛ばします(%s): %s", image_id, e)
+        return
+    if not res["found"]:
+        raise HTTPException(409, NO_FACE_MESSAGE)
+
+
+async def _auto_facecheck(director, pid: str) -> None:
+    """制作が完了したら、参照人物画像があり道具があれば、全シーンを顔照合して札(scene.face)を付ける。失敗は記録だけ。"""
+    if not facecheck.available():
+        return
+    try:
+        proj = director._get(pid)
+        params = proj["params"]
+        image_id = params.get("image_id") or next((im.get("id") for im in (params.get("images") or []) if im.get("role") == "person"), None)
+        rec = app.state.ledger.get_output(image_id) if image_id else None
+        if rec is None:
+            return
+        clips = [(s["index"], take_file(director.work(pid), s.get("clip"))) for s in proj["scenes"] if s.get("status") == "done" and s.get("clip")]
+        clips = [(i, c) for i, c in clips if c is not None]
+        if not clips:
+            return
+        result = await facecheck.check_scenes_async(app.state.ledger.abs_path(rec["path"]), clips, facecheck.FRAMES)
+        director.set_scene_faces(pid, {s["index"]: {k: s[k] for k in ("verdict", "sim_max", "sim_mean", "found", "frames", "multi")} for s in result["scenes"]})
+    except Exception as e:        # noqa: BLE001 - 完了の後処理なので、制作を失敗にしない
+        log.warning("完了後の顔照合に失敗しました(%s): %s", pid, e)
+
+
+class FaceImageIn(BaseModel):
+    image_id: str
+
+
+@app.post("/api/facecheck/image")
+async def api_facecheck_image(body: FaceImageIn):
+    """画像 1 枚に顔があるか(MV・ショート動画の参照人物画像の確認)。道具が無ければ available = false だけ返す。"""
+    if not facecheck.available():
+        return {"available": False, "found": None, "faces": 0}
+    rec = app.state.ledger.get_output(body.image_id)
+    if rec is None or rec.get("kind") != "image":
+        raise HTTPException(404, "その画像は見つかりません")
+    try:
+        res = await facecheck.check_image_async(app.state.ledger.abs_path(rec["path"]))
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    return {"available": True, **res}
+
+
 @app.post("/api/mv")
 async def api_mv_create(body: MvIn):
     with _mv_errors():
         h3cache.check_ref_cache()       # MV のシーンは全部 Ref2VA。キャッシュが要るのに無ければ、曲の分離と演出に数分かける前に断る
-        return _mv_public(app.state.mv.create(body.model_dump()))
+    await _face_gate(body.image_id, body.face_check)
+    with _mv_errors():
+        return _mv_public(app.state.mv.create(body.model_dump(exclude={"face_check"})))
 
 
 @app.get("/api/mv/{pid}")
@@ -833,6 +898,55 @@ async def api_mv_reassemble(pid: str):
 def api_mv_takes(pid: str, index: int):
     with _mv_errors():
         return app.state.mv.list_takes(pid, index)
+
+
+class FaceCheckIn(BaseModel):
+    scenes: Optional[list[int]] = None     # シーン番号(1 始まり)。省略なら完成しているシーン全部
+    frames: int = facecheck.FRAMES
+
+
+async def _facecheck(director, pid: str, body: Optional[FaceCheckIn]):
+    """MV・ショート動画の参照人物画像と、各シーンの動画のコマの顔を照合する(studio/facecheck.py)。参照人物画像が無い制作は 400。"""
+    body = body or FaceCheckIn()
+    if not facecheck.available():
+        raise HTTPException(503, "顔照合の道具が入っていません(setup --only facecheck で入れるか、studio.local.toml の [facecheck] python を設定してください)")
+    with _mv_errors():
+        proj = director._get(pid)
+    params = proj["params"]
+    image_id = params.get("image_id") or next((im.get("id") for im in (params.get("images") or []) if im.get("role") == "person"), None)
+    if not image_id:
+        raise HTTPException(400, "この制作には参照人物画像がありません")
+    rec = app.state.ledger.get_output(image_id)
+    if rec is None:
+        raise HTTPException(404, "参照人物画像がギャラリーにありません(削除されたかもしれません)")
+    wanted = set(body.scenes or [])
+    clips = []
+    for s in proj["scenes"]:
+        if wanted and s["index"] not in wanted:
+            continue
+        clip = take_file(director.work(pid), s.get("clip")) if s.get("clip") else None
+        if s.get("status") == "done" and clip is not None:
+            clips.append((s["index"], clip))
+    if not clips:
+        raise HTTPException(400, "照合できる完成したシーンがありません")
+    frames = max(2, min(int(body.frames), 12))
+    try:
+        result = await facecheck.check_scenes_async(app.state.ledger.abs_path(rec["path"]), clips, frames)
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    with _mv_errors():
+        director.set_scene_faces(pid, {s["index"]: {k: s[k] for k in ("verdict", "sim_max", "sim_mean", "found", "frames", "multi")} for s in result["scenes"]})
+    return {"project_id": pid, "image_id": image_id, **result}
+
+
+@app.post("/api/mv/{pid}/facecheck")
+async def api_mv_facecheck(pid: str, body: Optional[FaceCheckIn] = None):
+    return await _facecheck(app.state.mv, pid, body)
+
+
+@app.post("/api/short/{pid}/facecheck")
+async def api_short_facecheck(pid: str, body: Optional[FaceCheckIn] = None):
+    return await _facecheck(app.state.short, pid, body)
 
 
 @app.post("/api/mv/{pid}/scenes/{index}/takes/{take_id}/select")
@@ -881,6 +995,7 @@ class ShortIn(BaseModel):
     max_s: float = 10.0
     seed: Optional[int] = None
     background_text: str = "auto"
+    face_check: bool = True        # MvIn と同じ(役割「人物」の画像)
     style: str = "none"            # 画風(studio/styles.py の id)
     final_audio: str = "auto"      # auto / none(映像だけ)
     subtitles: bool = False        # セリフのテロップ(字幕)を焼き込む(セリフがあるときだけ意味がある)
@@ -922,7 +1037,9 @@ async def api_short_create(body: ShortIn):
     with _mv_errors():
         if body.images:       # 参照画像があると、シーンを Ref2VA で作る(画像が無ければ、セリフがあっても画面の外の声なので T2VA だけ)
             h3cache.check_ref_cache()
-        return _mv_public(app.state.short.create(body.model_dump()))
+    await _face_gate(next((im.id for im in body.images if im.role == "person"), None), body.face_check)
+    with _mv_errors():
+        return _mv_public(app.state.short.create(body.model_dump(exclude={"face_check"})))
 
 
 @app.get("/api/short/{pid}")

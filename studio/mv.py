@@ -268,12 +268,13 @@ class Director:
             "assemble": "シーンを結合します", "done": "MV ができました"}
     PARAM_KEYS = INPUT_KEYS        # 画面(view)に出す制作の入力
     SCENE_KEYS = ("index", "start", "end", "duration", "kind", "vocal_ratio", "prompt", "direction", "emotion", "seed", "status",
-                  "elapsed_s", "peak_vram_gb", "error")
+                  "elapsed_s", "peak_vram_gb", "error", "face")      # face = 顔照合の結果(studio/facecheck.py。{verdict, sim_max, ...}。無ければ None)
 
     def __init__(self, runner, ledger, outputs_dir):
         self.runner, self.ledger, self.outputs_dir = runner, ledger, Path(outputs_dir)
         self.stage_state = {f"{self.PREFIX}.{k}": v for k, v in STAGE_STATE.items()}      # ジョブの種類 -> 制作の状態
         self._active: dict = {}        # 制作の ID -> 入れてあるジョブの ID(制作ごとに高々 1 つ。ジョブが終わった通知で外す)
+        self.completed_hooks: list = []   # 制作が完了したときに呼ぶ async 関数(pid)。管理役が顔照合を登録する(studio/facecheck.py)
         runner.on_finished(self._on_finished)
 
     # ---- 種類ごとに違うところ(ShortDirector が置き換える) ----
@@ -388,7 +389,7 @@ class Director:
             raise ValueError("結合しています。終わってからやり直してください")
         if stage == "scene" and job.params.get("scene") == scene["index"]:
             raise ValueError("そのシーンは生成中です")
-        patch = {"status": "pending", "error": None, "clip": None, "thumb": None, "elapsed_s": None, "peak_vram_gb": None}
+        patch = {"status": "pending", "error": None, "clip": None, "thumb": None, "elapsed_s": None, "peak_vram_gb": None, "face": None}
         if prompt is not None and direction is not None:
             raise ValueError("プロンプト全文と演出は、どちらか一方だけ渡してください")
         if direction is not None:
@@ -439,7 +440,7 @@ class Director:
             return self.view(pid)
         self.ledger.update_mv_project(pid, params_patch={"assembled": False}, scene_patches={scene["index"]: {
             **{key: take.get(key) for key in TAKE_FIELDS}, "take_id": take_id, "takes": takes,
-            "status": "done", "error": None,
+            "status": "done", "error": None, "face": None,       # 別のテイクなので顔照合の結果は無効
         }})
         # Selecting a take needs no new H3 job. Assemble only when all scenes are ready.
         if self._next_step(self._get(pid))[0] == "assemble":
@@ -607,9 +608,25 @@ class Director:
                 self._submit(pid, step[0])
             else:
                 self._set(pid, "completed", self.TEXT["done"])
+                self._fire_completed(pid)
         except ValueError as e:       # ジョブを受け付けられない(制作のデータが壊れている、など)
             log.warning("制作 %s のジョブを入れられません: %s", pid, e)
             self._set(pid, "failed", "ジョブを始められませんでした", error=str(e))
+
+    def _fire_completed(self, pid: str) -> None:
+        """完了のフック(顔照合など)を、イベントループがあれば別タスクで走らせる。フックの失敗は制作に影響させない。"""
+        for hook in self.completed_hooks:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                continue
+            loop.create_task(hook(pid))
+
+    def set_scene_faces(self, pid: str, faces: dict) -> dict:
+        """顔照合の結果をシーンに持たせる(faces = {シーン番号: {verdict, sim_max, sim_mean, found, frames, multi}})。画面の札と API に出る。"""
+        self._get(pid)
+        self.ledger.update_mv_project(pid, scene_patches={int(i): {"face": f} for i, f in faces.items()})
+        return self.view(pid)
 
     def _on_finished(self, job) -> None:
         """JobRunner から、ジョブが終わるたびに呼ばれる。この制作のジョブなら、結果に応じて次へ進む・止める。"""

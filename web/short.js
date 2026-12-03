@@ -367,11 +367,12 @@
     creating = true;
     updateGo();
     try {
-      const js = await api("/api/short", "POST", { story, song_id: song ? song.id : "", narration, speaker_id: narration ? +sh("speaker").value : null,
+      const body = { story, song_id: song ? song.id : "", narration, speaker_id: narration ? +sh("speaker").value : null,
         images: images.map((r) => ({ id: r.item.id, role: r.role, description: "" })), length_s: tl === "free" ? length : null,
         character: person() ? sh("char").value.trim() : "", aspect: sh("aspect").value, quality: sh("quality").value,
         width: customSize() ? +sh("cw").value : null, height: customSize() ? +sh("ch").value : null, min_s: min, max_s: max, seed,
-        background_text: sh("bgtext").value, style: sh("style").value, final_audio: sh("final").value, subtitles: sh("subs").checked });
+        background_text: sh("bgtext").value, style: sh("style").value, final_audio: sh("final").value, subtitles: sh("subs").checked };
+      const js = await createWithFaceGate("/api/short", body);
       await select(js.id);
     } catch (e) {
       showMsg(t("ショート動画を始められませんでした: {error}", { error: e.message || e }));
