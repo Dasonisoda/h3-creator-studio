@@ -1,0 +1,308 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
+import asyncio
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from yuzu_agent.agent import Agent, context_messages
+from yuzu_agent.config import Config
+from yuzu_agent.media import Media
+from yuzu_agent.server import create_app
+from yuzu_agent.store import Store
+from yuzu_agent.__main__ import instance_lock
+
+
+def tool(name, props=None, required=None):
+    return {"name": name, "description": name, "inputSchema": {"type": "object", "properties": props or {}, "required": required or []}}
+
+
+class MockMCP:
+    def __init__(self):
+        self.tools = {"studio_status": tool("studio_status"),
+            "generate_image": tool("generate_image", {"prompt": {"type": "string"}, "wait": {"type": "boolean"}}, ["prompt"]),
+            "get_job": tool("get_job", {"job_id": {"type": "string"}, "wait_s": {"type": "integer"}}, ["job_id"]),
+            "upload_media": tool("upload_media", {"path": {"type": "string"}}, ["path"])}
+        self.calls = []
+        self.error = None
+        self.task = None
+        self.fail = False
+
+    async def start(self):
+        self.task = asyncio.create_task(asyncio.Event().wait())
+
+    async def close(self):
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+
+    async def call(self, name, args):
+        self.calls.append((name, args))
+        if self.fail:
+            raise RuntimeError("MCP応答が不明です。")
+        data = {"job_id": "job-1", "status": "running"} if name == "generate_image" else {"ok": True}
+        return {"content": [{"type": "text", "text": json.dumps(data)}]}
+
+
+def call(name, args, id_="call1"):
+    return {"role": "assistant", "content": None, "tool_calls": [{"id": id_, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+class MockLLM:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests = []
+
+    async def complete(self, messages, tools):
+        self.requests.append(messages)
+        return self.answers.pop(0) if self.answers else {"role": "assistant", "content": "確認しました。"}
+
+    async def models(self):
+        return ["test"]
+
+
+@pytest.fixture
+def config(tmp_path):
+    key = tmp_path / "key"
+    key.write_text("test-private-key-12345")
+    return Config("http://localhost:8080/v1", "test", key, tmp_path / "studio", "http://localhost:8700", tmp_path / "data")
+
+
+def setup(config, *answers):
+    store = Store(config.data_dir)
+    mcp, llm = MockMCP(), MockLLM(*answers)
+    agent = Agent(config, store, mcp, llm, Media(config, store))
+    chat = store.new_chat()
+    return agent, store, mcp, llm, chat
+
+
+async def pending(agent, store, chat):
+    for _ in range(100):
+        approvals = store.snapshot(chat)["approvals"]
+        if approvals:
+            return approvals[0]
+        await asyncio.sleep(0.001)
+    raise AssertionError("approval not created")
+
+
+async def test_read_tool_round_trip(config):
+    agent, store, mcp, llm, chat = setup(config, call("studio_status", {}))
+    agent.submit(chat, "状況は？")
+    await agent.tasks[chat]
+    assert mcp.calls == [("studio_status", {})]
+    assert store.chat(chat)["status"] == "idle"
+    assert [m["role"] for m in llm.requests[1]] == ["system", "user", "assistant", "tool", "user"]   # 末尾は現在の状態
+    store.db.close()
+
+
+async def test_write_requires_approval_exact_effective_args(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat", "wait": True}))
+    agent.submit(chat, "画像を作成")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert mcp.calls == []
+    assert a["args"] == {"prompt": "cat", "wait": False}
+    agent.decide(chat, a["id"], True)
+    with pytest.raises(ValueError):
+        agent.decide(chat, a["id"], True)
+    await task
+    assert mcp.calls == [("generate_image", {"prompt": "cat", "wait": False})]
+    assert store.snapshot(chat)["watches"][0]["id"] == "job-1"
+    store.db.close()
+
+
+async def test_reject_does_not_execute_or_retry(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat"}))
+    agent.submit(chat, "画像")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    agent.decide(chat, a["id"], False)
+    await task
+    assert not mcp.calls
+    assert len(llm.requests) == 1
+    assert store.messages(chat)[-1]["role"] == "tool"
+    store.db.close()
+
+
+async def test_unknown_outcome_no_retry(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat"}))
+    mcp.fail = True
+    agent.submit(chat, "画像")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    agent.decide(chat, a["id"], True)
+    await task
+    assert len(mcp.calls) == 1
+    assert len(llm.requests) == 1
+    assert store.db.execute("SELECT state FROM approvals").fetchone()[0] == "unknown"
+    assert store.messages(chat)[-1]["role"] == "tool"
+    store.db.close()
+
+
+@pytest.mark.parametrize("name,args", [("upload_media", {"path": "/etc/passwd"}), ("shell", {}), ("generate_image", {}), ("generate_image", {"prompt": "cat", "path": "/etc/passwd"}), ("generate_image", {"prompt": 4})])
+def test_unknown_tools_and_bad_args_blocked(config, name, args):
+    agent, store, *_ = setup(config)
+    with pytest.raises(ValueError):
+        agent.validated(name, json.dumps(args))
+    store.db.close()
+
+
+async def test_cancel_waiting_closes_protocol(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat"}))
+    agent.submit(chat, "画像")
+    task = agent.tasks[chat]
+    await pending(agent, store, chat)
+    task.cancel()
+    await task
+    assert not mcp.calls
+    assert store.chat(chat)["status"] == "idle"
+    assert store.messages(chat)[-1]["role"] == "tool"
+    assert not store.snapshot(chat)["approvals"]
+    store.db.close()
+
+
+def test_restart_expires_approval_never_replays(config):
+    store = Store(config.data_dir)
+    chat = store.new_chat()
+    store.message(chat, {"role": "user", "content": "画像"})
+    store.message(chat, call("generate_image", {"prompt": "cat"}))
+    store.status(chat, "running")
+    store.execute("INSERT INTO approvals VALUES (?,?,?,?,?)", ("approve1", chat, "generate_image", "{}", "executing"))
+    store.db.close()
+    store = Store(config.data_dir)
+    assert store.chat(chat)["status"] == "idle"
+    assert store.db.execute("SELECT state FROM approvals").fetchone()[0] == "expired"
+    assert store.messages(chat)[-1]["role"] == "tool"
+    store.db.close()
+
+
+def test_context_crop_preserves_tool_pairs():
+    groups = [[{"role": "user", "content": "x" * 1000}, call("studio_status", {}, str(i)), {"role": "tool", "tool_call_id": str(i), "content": "ok"}] for i in range(6)]
+    cropped = context_messages([m for g in groups for m in g], budget=2400)
+    assert cropped[0]["role"] == "user"
+    ids = {c["id"] for m in cropped for c in m.get("tool_calls", [])}
+    assert all(m["tool_call_id"] in ids for m in cropped if m["role"] == "tool")
+    assert len(cropped) < 18
+
+
+def test_media_containment_and_symlink(config, tmp_path):
+    store = Store(config.data_dir)
+    media = Media(config, store)
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(b"secret")
+    assert media.register(outside) is None
+    media.outputs.mkdir(parents=True)
+    image = media.outputs / "test.png"
+    image.write_bytes(b"test")
+    asset = media.register(image)
+    assert asset
+    image.unlink()
+    image.symlink_to(outside)
+    assert media.resolve(asset["url"].split("/")[-1]) is None
+    store.db.close()
+
+
+async def test_api_csrf_read_only_lifecycle_and_no_key(config):
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
+            assert (await c.get("/api/status")).status_code == 403
+            h = {"X-Yuzu-Request": "1"}
+            r = await c.get("/api/status", headers=h)
+            assert r.status_code == 200
+            assert "test-private-key" not in r.text
+            assert (await c.post("/api/chats", headers=h | {"Origin": "https://evil.example"})).status_code == 403
+            assert (await c.get("/api/status", headers=h | {"Host": "evil.example"})).status_code == 400
+            assert (await c.get("/", headers=h)).status_code == 200
+            chat = (await c.post("/api/chats", headers=h)).json()["id"]
+            r = await c.post(f"/api/chats/{chat}/messages", headers=h, json={"text": "hello test-private-key-12345"})
+            assert r.status_code == 202
+            task = app.state.agent.tasks.get(chat)
+            if task:
+                await task
+            r = await c.get(f"/api/chats/{chat}", headers=h)
+            assert "test-private-key" not in r.text
+            assert "[REDACTED]" in r.text
+            assert (await c.post("/api/connection-test", headers=h)).json()["ok"]
+
+
+async def test_multiple_turns_reject_overlap(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat"}))
+    agent.submit(chat, "画像")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    with pytest.raises(ValueError):
+        agent.submit(chat, "more")
+    agent.decide(chat, a["id"], False)
+    await task
+    store.db.close()
+
+
+def test_second_instance_cannot_modify_live_store(config):
+    with instance_lock(config):
+        with pytest.raises(RuntimeError, match="既に起動"):
+            with instance_lock(config):
+                pytest.fail("Second instance acquired the lock")
+    with instance_lock(config):
+        pass
+
+
+def test_tracking_project_kind_terminal_and_pause(config):
+    agent, store, mcp, llm, chat = setup(config)
+    agent.track(chat, "create_short_video", {}, [{"project_id": "short-1", "state": "running"}])
+    watch = store.snapshot(chat)["watches"][0]
+    assert watch["kind"] == "short" and watch["active"] == 1
+    agent.track(chat, "get_project", {"kind": "short"}, [{"project_id": "short-1", "state": "completed"}])
+    assert store.snapshot(chat)["watches"][0]["active"] == 0
+    agent.track(chat, "get_project", {"kind": "short"}, [{"project_id": "short-1", "state": "paused"}])
+    assert store.snapshot(chat)["watches"][0]["active"] == 0
+    agent.track(chat, "list_projects", {}, [{"project_id": "unrelated", "state": "running"}])
+    assert len(store.snapshot(chat)["watches"]) == 1
+    store.db.close()
+
+
+async def test_reused_model_call_id_does_not_break_recovery(config):
+    agent, store, mcp, llm, chat = setup(config, call("studio_status", {}),
+        {"role": "assistant", "content": "ok"}, call("generate_image", {"prompt": "cat"}))
+    agent.submit(chat, "status")
+    await agent.tasks[chat]
+    agent.submit(chat, "image")
+    task = agent.tasks[chat]
+    await pending(agent, store, chat)
+    task.cancel()
+    await task
+    calls = [c["id"] for m in store.messages(chat) for c in m.get("tool_calls", [])]
+    results = [m["tool_call_id"] for m in store.messages(chat) if m["role"] == "tool"]
+    assert len(calls) == 2 and len(set(calls)) == 2
+    assert results == calls
+    store.db.close()
+
+
+async def test_background_monitor_completion_once_without_llm(config):
+    agent, store, mcp, llm, chat = setup(config)
+    agent.track(chat, "generate_image", {}, [{"job_id": "job-1", "status": "running"}])
+    async def completed(name, args):
+        mcp.calls.append((name, args))
+        return {"content": [{"type": "text", "text": '{"job_id":"job-1","status":"completed"}'}]}
+    mcp.call = completed
+    await agent.poll_once()
+    await agent.poll_once()
+    assert mcp.calls == [("get_job", {"job_id": "job-1", "wait_s": 0})]
+    assert not llm.requests
+    assert store.snapshot(chat)["watches"][0]["active"] == 0
+    assert len(store.snapshot(chat)["events"]) == 1
+    store.db.close()
+
+
+async def test_background_monitor_error_stops_and_reports_once(config):
+    agent, store, mcp, llm, chat = setup(config)
+    agent.track(chat, "generate_image", {}, [{"job_id": "job-1", "status": "running"}])
+    mcp.fail = True
+    await agent.poll_once()
+    await agent.poll_once()
+    assert len(mcp.calls) == 1
+    assert store.snapshot(chat)["events"][0]["kind"] == "error"
+    assert store.snapshot(chat)["watches"][0]["active"] == 0
+    store.db.close()

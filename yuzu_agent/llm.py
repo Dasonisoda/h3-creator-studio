@@ -1,0 +1,110 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
+import httpx
+import asyncio
+import base64
+import struct
+import time
+import zlib
+
+from .config import Config
+
+
+class LLM:
+    def __init__(self, config: Config):
+        self.config = config
+        self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認"}
+        self._checked_at = 0
+        self._probe_lock = asyncio.Lock()
+
+    async def check_connection(self):
+        async with self._probe_lock:
+            # Clear old results before querying a possibly changed server/model.
+            self.capabilities = {"checked": False, "vision": None, "vision_status": "確認中"}
+            self._checked_at = 0
+            try:
+                models = await self.request("GET", "models")
+                records = models.get("data", [])
+                ids = [r["id"] for r in records]
+                if self.config.model not in ids:
+                    raise RuntimeError("設定されたモデルIDがサーバーにありません。")
+                record = next(r for r in records if r["id"] == self.config.model)
+                advertised = record.get("architecture", {}).get("input_modalities", [])
+                # Probe real image acceptance; model metadata alone is not sufficient.
+                def chunk(kind, data):
+                    return struct.pack('>I',len(data)) + kind + data + struct.pack('>I',zlib.crc32(kind+data))
+                png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR',struct.pack('>IIBBBBB',32,32,8,2,0,0,0))
+                png += chunk(b'IDAT',zlib.compress((b'\0'+bytes([50,180,70])*32)*32)) + chunk(b'IEND',b'')
+                try:
+                    probe = await self.request("POST", "chat/completions", {
+                        "model": self.config.model, "messages": [{"role": "user", "content": [
+                            {"type": "text", "text": "画像の色を日本語で一語だけ答えてください。ツールは使わないでください。"},
+                            {"type": "image_url", "image_url": {"url": "data:image/png;base64,"+base64.b64encode(png).decode()}}]}],
+                        "tools": [{"type":"function","function":{"name":"connection_probe","description":"接続テスト用。実行不要。","parameters":{"type":"object","properties":{}}}}],
+                        "tool_choice": "auto", "parallel_tool_calls": False, "max_tokens": 128, "temperature": 0})
+                    answer = probe["choices"][0]["message"].get("content", "") or ""
+                    verified = "緑" in answer or "green" in answer.lower()
+                    self.capabilities = {"checked": True, "vision": verified,
+                        "vision_status": "対応（画像入力を実測確認）" if verified else "未確認（画像テストの回答を確認できません）",
+                        "image_advertised": "image" in advertised}
+                except (RuntimeError, KeyError, IndexError, TypeError) as exc:
+                    self.capabilities = {"checked": True, "vision": False, "vision_status": "利用不可（画像入力テスト失敗）",
+                        "image_advertised": "image" in advertised,
+                        "vision_error": str(exc) if isinstance(exc, RuntimeError) else "画像応答形式を確認できません。"}
+                self._checked_at = time.monotonic()
+                return {"ok": True, "models": ids, "model": self.config.model, **self.capabilities}
+            except Exception:
+                self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認（接続確認失敗）"}
+                raise
+
+    async def ensure_capabilities(self):
+        if time.monotonic() - self._checked_at > 3600:    # 画像入力の再確認は 1 時間ごと(5 分ごとだと llama-server のキャッシュを押し出していた)
+            await self.check_connection()
+        return self.capabilities
+
+    async def request(self, method, path, payload=None):
+        key = self.config.api_key()
+        try:
+            async with httpx.AsyncClient(base_url=self.config.base_url + "/", trust_env=False,
+                                         timeout=self.config.timeout, follow_redirects=False) as client:
+                r = await client.request(method, path, json=payload,
+                                         headers={"Authorization": f"Bearer {key}"})
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None
+        if r.status_code >= 300:
+            # Do not leak headers, request bodies, or untrusted error pages.
+            raise RuntimeError(f"LLM HTTP {r.status_code}。接続先・キー・モデルIDを確認してください。")
+        try:
+            return r.json()
+        except ValueError:
+            raise RuntimeError("LLMがJSON以外の応答を返しました。") from None
+
+    async def models(self):
+        data = await self.request("GET", "models")
+        return [m["id"] for m in data.get("data", [])]
+
+    async def complete(self, messages, tools):
+        payload = {"model": self.config.model, "messages": messages,
+            "tools": tools, "tool_choice": "auto", "parallel_tool_calls": False,
+            "temperature": 0.2, "max_tokens": self.config.max_tokens}
+        data = await self.request('POST','chat/completions',payload)
+        try:
+            choice = data["choices"][0]
+            if choice.get('finish_reason') == 'length' and self.config.retry_max_tokens > self.config.max_tokens:
+                # No tool has been dispatched: discard the entire partial response and
+                # retry model inference once, never replay an application operation.
+                retry_messages=[dict(m) for m in messages]
+                instruction='出力は簡潔に。長い評価は1〜2シーンずつツールへ保存し、残りは次の呼び出しで扱ってください。'
+                if retry_messages and retry_messages[0].get('role')=='system':
+                    retry_messages[0]['content']+='\n'+instruction
+                else: retry_messages.insert(0,{'role':'system','content':instruction})
+                payload = {**payload,'max_tokens':self.config.retry_max_tokens,'messages':retry_messages}
+                data = await self.request('POST','chat/completions',payload)
+                choice = data['choices'][0]
+            self.last_completion = {'finish_reason':choice.get('finish_reason'),'usage':data.get('usage',{}),'max_tokens':payload['max_tokens']}
+            if choice.get("finish_reason") == "length":
+                raise RuntimeError(f"LLMの応答が上限{payload['max_tokens']}トークンで途切れました。この応答内の新たな操作は実行していません。生成済みの作品や保存済みの判定は残っています。少数シーンずつ確認してください。")
+            msg = choice["message"]
+            return {k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")}
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError("LLM応答の形式を解釈できません。") from None

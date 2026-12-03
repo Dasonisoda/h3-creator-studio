@@ -1,0 +1,52 @@
+# YUZU Creator Agent
+
+**日本語** | English below
+
+[YUZU Creator Studio](https://github.com/animede/h3-creator-studio)(画像・動画・音楽・口パク MV・ショート動画をローカルの GPU で作るスタジオ)を、
+**会話で動かす制作エージェント**。「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、スタジオの MCP ツールを使って
+素材の解析 → 制作 → 完成後の品質確認 → やり直しまで進めます。生成・変更・削除は必ず**画面の承認カード**を通り、進み具合は画面が監視するので、
+LLM を待たせません。
+
+- 入口はブラウザ(http://127.0.0.1:8710)だけ。Discord や CLI はありません。
+- LLM は OpenAI 互換の API(llama.cpp の llama-server を想定)。**画像入力**(品質確認で生成物のコマを見る)に対応したモデルが要ります。
+  手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になりました([docs/llm-validation-20261202.md](docs/llm-validation-20261202.md))。
+- 人物の同一性はスタジオの**顔照合**(insightface)の数値で判定します(LLM の目では当てにならないため。スタジオ側で `setup --only facecheck`)。
+
+## 使い方
+
+1. YUZU Creator Studio を入れて起動しておく(http://127.0.0.1:8700)。
+2. `config.example.toml` を `config.toml` に写し、`[llm]`(接続先・モデル名・キーのファイル)と `[studio] root`(スタジオのフォルダ)を書く。
+3. `./run.sh`(初回は uv で `.venv` を作る)。ブラウザで http://127.0.0.1:8710 を開く。`./run.sh doctor` で接続の診断。
+
+## 仕組みと知識を分けて持つ
+
+- `yuzu_agent/`: エージェントの仕組み(承認、制作メモ、監視、ツール呼び出し、仕上げ)。**Apache-2.0**。
+- `skills/`: 制作の段取り・演出の書き方・品質確認の規則・仕上げの手順という**知識**。system prompt の後半として読み込まれます。
+  **CC BY-NC-SA 4.0 + 個人(個人事業主を含む)への営利利用の追加許諾**([skills/LICENSE.md](skills/LICENSE.md))。
+  公開モデルの「コードは Apache、重みは別ライセンス」と同じ考え方です。
+
+## ライセンス
+
+コードは Apache License 2.0([LICENSE](LICENSE))、`skills/` は上記。© 2026 YUZUKI(ゆずき)。再配布のときは [NOTICE](NOTICE) を保ち、
+このコードで新しいアプリを作るときは「Based on YUZU Creator Agent by YUZUKI」のクレジットを文書と(あれば)About 画面に出してください。
+企業や個人事業者の方が営利目的で使われるときは、Issue か X([@uzuki425](https://x.com/uzuki425))で一言お知らせいただけると嬉しいです(お願いであって条件ではありません)。
+
+---
+
+# YUZU Creator Agent (English)
+
+A **conversational production agent** for [YUZU Creator Studio](https://github.com/animede/h3-creator-studio): ask for a music video from a song and
+an image, or for scene 4 to be redone as a wide shot at the window, and it drives the studio's MCP tools — material analysis, production,
+automatic quality review of the result, retries — with every generating / modifying / deleting step going through an **approval card** in the
+browser. Progress is watched by the page, so the LLM never blocks.
+
+- Browser only (http://127.0.0.1:8710). OpenAI-compatible LLM endpoint (llama.cpp's llama-server); the model must accept **image input** for the review.
+  Validated with Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) — see [docs/llm-validation-20261202.md](docs/llm-validation-20261202.md).
+- Person identity is judged by the studio's deterministic **face check** (insightface), not by the LLM's eyes.
+
+**Setup**: install and start YUZU Creator Studio; copy `config.example.toml` to `config.toml` (LLM endpoint, model id, key file, studio root); `./run.sh`.
+
+**Code and knowledge are licensed separately**: `yuzu_agent/` is Apache-2.0; `skills/` (production workflow, direction writing, review rules,
+finishing) is CC BY-NC-SA 4.0 with an additional permission for natural persons, including sole proprietors, to use it commercially
+([skills/LICENSE.md](skills/LICENSE.md)) — the same idea as open-weight models. Keep [NOTICE](NOTICE) when redistributing and credit
+"Based on YUZU Creator Agent by YUZUKI" in derived applications. Companies using it for profit: a short note (Issue or X @uzuki425) is appreciated.
