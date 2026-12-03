@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.2.6 (2026-12-03 JST)** — the creator agent serves its page files with content types fixed by extension (the robust fix for the Windows MIME problem). History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.2.7 (2026-12-03 JST)** — the creator agent's "finished outputs" panel scrolls to new results, dims the previous one while generating, and shows the prompt under each card. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.2.7** (2026-12-03): the creator agent's "finished outputs" panel is easier to follow: it scrolls to and highlights a new result, shows "previous outputs (waiting for the new generation)" dimmed while something is generating, and prints the prompt each output came from
 - **v2.2.6** (2026-12-03): the creator agent serves its page files (JS / CSS / HTML) with content types fixed by extension instead of relying on Python's `mimetypes` (the robust form of the v2.2.5 fix)
 - **v2.2.5** (2026-12-03): fixes the creator agent page not reacting to any button on Windows (`.js` came back as `text/plain`, so the module script was refused; the server now pins MIME types)
 - **v2.2.4** (2026-12-03): `setup --agent` installs the MCP package (`mcp`) into the supervisor's venv (it did not, so on Windows the agent showed "MCP 未接続 · 0 tools"). The agent's connection error now names the cause and the fix
