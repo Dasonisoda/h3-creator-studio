@@ -328,6 +328,15 @@ async function poll() {
       document.title = s.edition.app_name;
       $("brand-edition").textContent = s.edition.name === "lite" ? " Lite" : "";
     }
+    {
+      // 制作エージェント(components.agent)が動いていれば、右上に「エージェント」(新しいタブで 8710 を開く)
+      const ag = (s.components || {}).agent;
+      const btn = $("agent-btn");
+      if (btn) {
+        btn.hidden = !(ag && ["ready", "starting"].includes(ag.state));
+        if (ag && ag.port) btn.href = `${location.protocol}//${location.hostname}:${ag.port}/`;
+      }
+    }
     STORAGE.tick(s, !partsCollapsed);       // 重みの置き場所(/api/storage)は、使っているときか欄を開いているときだけ 10 秒おき(入れ直しの間は 2 秒おき)
     busy = s.busy || Object.values(s.lanes || {}).some((l) => (l.running_jobs || []).length || l.queued);     // 仕事が走っている間は 1 秒おき
     if (s.jobs_done_counter != null) {

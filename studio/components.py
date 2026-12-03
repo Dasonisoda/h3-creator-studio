@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .config import Settings, settings as default_settings
-from . import h3imgcache, storage
+from . import h3imgcache, mv_audio, storage
 from .gpu import smi_mib
 
 
@@ -317,6 +317,13 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
         spec = make("AivisSpeech(音声合成)", 10101, health_path="/version", health_ok=lambda j: True,
                     uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=180)
         spec.build_command = lambda dd: _aivis_command(dd, spec.port)
+    elif name == "agent":
+        # 制作エージェント(YUZU Creator Agent、github.com/animede/yuzu-creator-agent)。setup --agent で components/agent に入る。CPU だけ。
+        # /api/ は専用のヘッダが要るので、健康確認は画面(/)で見る。設定(config.toml)は setup が書き、studio の LLM を使う(provider = "studio")
+        spec = make("YUZU Creator Agent(制作エージェント)", 8710, health_path="/", health_ok=lambda j: True,
+                    uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=120)
+        spec.build_command = lambda dd: _agent_command(dd)
+        spec.env = lambda dd, p: {"YUZU_AGENT_CONFIG": str(dd / "config.toml")}
     else:
         raise KeyError(f"未知のエンジン: {name}")
     return spec
@@ -324,4 +331,21 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
 
 def all_specs(cfg: Settings = None) -> dict:
     cfg = cfg or default_settings
-    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp", "acecpp")}
+    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp", "acecpp", "agent")}
+
+
+def agent_installed(cfg: Settings = None) -> bool:
+    """制作エージェントが入っているか(フォルダ・venv の Python・setup が書いた config.toml がそろっている)。"""
+    cfg = cfg or default_settings
+    d = cfg.component_dir("agent")
+    return d.is_dir() and mv_audio.venv_python(d / ".venv").is_file() and (d / "config.toml").is_file()
+
+
+def _agent_command(d: Path) -> list:
+    _require_dir("agent", d)
+    py = mv_audio.venv_python(d / ".venv")
+    if not py.is_file():
+        raise ComponentNotInstalled("agent", f"{d} に .venv がありません。setup --agent で入れてください。")
+    if not (d / "config.toml").is_file():
+        raise ComponentNotInstalled("agent", f"{d}/config.toml がありません。setup --agent で作られます。")
+    return [str(py), "-m", "yuzu_agent"]

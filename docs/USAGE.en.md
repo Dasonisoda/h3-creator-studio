@@ -474,6 +474,21 @@ Choosing a **Visual style** tells the direction-writing LLM to keep every scene 
 - When finished, the final video and **Save** appear.
 - Even if you restart the supervisor, unfinished projects remain as paused. **Resume** continues from where they left off.
 
+### Production agent (optional component)
+
+**YUZU Creator Agent** ([github.com/animede/yuzu-creator-agent](https://github.com/animede/yuzu-creator-agent)) drives the studio through conversation
+and can be installed as a studio component. Ask for a vertical music video from a song and an image, or for scene 4 to be redone as a wide shot at the window,
+and it runs material analysis → production → automatic quality review (using the face-check numbers) → retries. Every generating / modifying / deleting step goes
+through an approval card.
+
+- Install: setup asks "Install the production agent too?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question.
+  It puts the agent (pinned version) and its Python environment (about 80MB, CPU only, no build) in `components/agent/` and writes `components/agent/config.toml`.
+- Use: the agent starts together with the supervisor ("YUZU Creator Agent" in the engine panel); the **Agent** button at the top right opens it in a new tab (http://127.0.0.1:8710).
+- LLM: by default it shares the supervisor's bundled LLM (`[llm]`, Gemma 4 E4B) via `provider = "studio"` — the supervisor starts the LLM whenever the agent needs it.
+  To use your own LLM (another llama-server, or an external OpenAI-compatible API), set `provider = "openai"` and the endpoint in `components/agent/config.toml` (setup does not overwrite it).
+  The review needs a model that accepts image input; Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) was validated (see the agent repository's docs).
+- Conversations and previews live in `outputs/agent/`. Port: `[components.agent] port` (default 8710).
+
 ### Face check (optional tool)
 
 Checks whether each scene of a music video / short video shows the same person as the reference image, using **face-embedding distance

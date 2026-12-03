@@ -551,6 +551,21 @@ class UpscaleToolsTest(unittest.TestCase):
         self.assertEqual(S.split_upscale("upscale-realesrgan"), (["realesrgan"], ""))
         self.assertEqual(S.split_upscale(""), ([], ""))
         self.assertEqual(S.split_upscale("facecheck,h3"), (["facecheck"], "h3"))      # 顔照合の道具も同じ経路
+        self.assertEqual(S.split_upscale("agent"), (["agent"], ""))                 # 制作エージェントも同じ経路(setup_agent)
+
+    def test_agent_config_text_points_at_the_studio(self):
+        import tempfile
+        from studio.config import load_settings
+        root = Path(tempfile.mkdtemp())
+        (root / "studio.toml").write_text('port = 8700\n[components.agent]\nrepo = "agent"\nport = 8710\n', encoding="utf-8")
+        text = S.agent_config_text(load_settings(root), "linux")
+        self.assertIn('provider = "studio"', text)
+        self.assertIn(f"root = '{root.resolve()}'", text)
+        self.assertIn('url = "http://127.0.0.1:8700"', text)
+        self.assertIn("port = 8710", text)
+        self.assertIn(f"data_dir = '{(root / 'outputs' / 'agent').resolve()}'", text)
+        import tomllib
+        tomllib.loads(text)                                                          # TOML として読める
 
     def test_tiny_png_is_a_valid_image(self):
         from PIL import Image

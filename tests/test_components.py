@@ -175,3 +175,29 @@ class ComponentsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentSpecTest(unittest.TestCase):
+    def test_agent_spec_and_installed_check(self):
+        import tempfile
+        from pathlib import Path
+        from studio import components
+        from studio.config import load_settings
+        root = Path(tempfile.mkdtemp())
+        (root / "studio.toml").write_text('[components.agent]\nrepo = "agent"\nport = 8710\n', encoding="utf-8")
+        cfg = load_settings(root)
+        spec = components.get_spec("agent", cfg)
+        self.assertEqual((spec.port, spec.uses_gpu, spec.health_path), (8710, False, "/"))
+        self.assertFalse(components.agent_installed(cfg))
+        with self.assertRaises(components.ComponentNotInstalled):
+            spec.build_command(spec.dir)
+        d = root / "components" / "agent"
+        (d / ".venv" / "bin").mkdir(parents=True)
+        (d / ".venv" / "bin" / "python").write_text("")
+        with self.assertRaises(components.ComponentNotInstalled):                   # config.toml が無い
+            spec.build_command(d)
+        (d / "config.toml").write_text("[studio]\n", encoding="utf-8")
+        self.assertTrue(components.agent_installed(cfg))
+        self.assertEqual(spec.build_command(d)[1:], ["-m", "yuzu_agent"])
+        self.assertEqual(spec.env(d, 8710), {"YUZU_AGENT_CONFIG": str(d / "config.toml")})
+        self.assertIn("agent", components.all_specs(cfg))

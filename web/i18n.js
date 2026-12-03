@@ -750,6 +750,8 @@ const I18N_EN = {
   "話者を選んでください": "Choose a voice",
   "試聴": "Listen",
   "顔照合": "Face check",
+  "エージェント": "Agent",
+  "制作エージェント(YUZU Creator Agent)を新しいタブで開きます。会話でスタジオを動かします": "Opens the production agent (YUZU Creator Agent) in a new tab; it drives the studio through conversation",
   "同一": "same",
   "別人": "different",
   "不明": "uncertain",

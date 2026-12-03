@@ -3,6 +3,7 @@
 """管理役の FastAPI アプリ。画面(web/)と JSON API を 1 オリジンで配る。"""
 import argparse
 import asyncio
+import httpx
 import contextlib
 import json
 import logging
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from . import angles, edition, editclip, facecheck, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
 from . import storage as storage_mod
-from .components import ComponentNotInstalled, all_specs
+from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
 from .config import REPO_ROOT, settings
 from .edit import EditManager, ExportBusy
@@ -112,6 +113,13 @@ async def lifespan(app: FastAPI):
     sched.configure_gpu(settings.gpu_mode)       # exclusive / share を、総 VRAM(監視の最初の値)で決める
     runner.start()
     await sched.adopt_running()
+    if "agent" in sched.comps and agent_installed(settings):      # 制作エージェントは入っていれば最初から動かす(CPU だけ)
+        async def _start_agent():
+            try:
+                await sched.ensure("agent")
+            except Exception as e:        # noqa: BLE001 - 無くても管理役は動く
+                logging.getLogger("studio.main").warning("制作エージェントを起動できませんでした: %s", e)
+        asyncio.create_task(_start_agent())
     yield
     app.state.storage.stop()                     # 外付けから写している途中なら止める(作りかけは消す)
     for inst in list(app.state.installers.values()):
@@ -254,6 +262,24 @@ async def api_llm_stop():
 @app.get("/api/llm/status")
 def api_llm_status():
     return app.state.llm.status()
+
+
+@app.post("/api/llm/ensure")
+async def api_llm_ensure():
+    """同梱 LLM を使える状態にして、OpenAI 互換の口(base_url)とモデル名を返す(制作エージェントの provider = "studio" が毎回呼ぶ)。
+    画像入力が要るので投影ファイルつきで起動する。"""
+    try:
+        base = await app.state.llm.ensure_running(projector=True)
+    except LlmError as e:
+        raise HTTPException(503, e.message)
+    model = ""
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(base + "/v1/models")
+            model = next((m.get("id") for m in (r.json().get("data") or []) if m.get("id")), "") if r.status_code == 200 else ""
+    except (httpx.HTTPError, ValueError):
+        pass
+    return {"base_url": base + "/v1", "model": model}
 
 
 class EnhanceIn(BaseModel):

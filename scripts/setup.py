@@ -85,7 +85,12 @@ MV_LABEL = "MV の音声処理の道具(Demucs + librosa、CPU 版 torch)"
 # 編集タブの書き出しの AI 拡大の道具(v1.3.0)。エンジンでも MV の道具でもなく、既定では入れない(--only upscale-<方式> と書いたときだけ。
 # 画面の「入れる」も同じコマンドを動かす)。置き場所・方式の一覧・GPU の条件は studio/upscale.py が唯一の出どころ
 UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr", "upscale-seedvr2": "seedvr2",
-                   "facecheck": "facecheck"}      # facecheck は拡大でなく顔照合(studio/facecheck.py)だが、同じ「任意の道具」として扱う
+                   "facecheck": "facecheck",      # facecheck は拡大でなく顔照合(studio/facecheck.py)だが、同じ「任意の道具」として扱う
+                   "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
+# 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
+AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
+AGENT_COMMIT = "826d590c5f69727756c1b0ecfa83162a0fd8e13f"
+AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 RTXVSR_TORCH = ["torch==2.11.0"]                     # Blackwell(sm_120)まで動く CUDA 12.8 版。この組み合わせで実機確認(2026-11-29)
@@ -1670,6 +1675,53 @@ def setup_seedvr2(cfg: Settings, plat: str = None, smi: Callable = None, run: Ca
     return True
 
 
+def agent_config_text(cfg: Settings, plat: str = None) -> str:
+    """制作エージェントの config.toml(setup が書く)。LLM は studio の同梱 LLM(provider = "studio")、studio の場所とポートは設定から。"""
+    root = str(Path(cfg.root).resolve())
+    data = str((Path(cfg.root) / AGENT_DATA_SUB).resolve())
+    port = cfg.component_port("agent", 8710)
+    return (f"# setup --agent が書いた設定(YUZU Creator Agent)。LLM は YUZU Creator Studio の同梱 LLM を使う。\n"
+            f"# 自分の LLM を使うなら provider を \"openai\" にして base_url / model / api_key_file を書く(setup を再実行しても上書きしない)。\n\n"
+            f"[llm]\nprovider = \"studio\"\ntimeout_seconds = 600\nmax_tokens = 8192\nretry_max_tokens = 16384\n\n"
+            f"[studio]\nroot = '{root}'\nurl = \"http://127.0.0.1:{cfg.port}\"\n\n"
+            f"[app]\nport = {port}\ndata_dir = '{data}'\n")
+
+
+def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run) -> bool:
+    """制作エージェント(YUZU Creator Agent)を components/agent に入れる: git clone(固定のコミット)→ uv venv → uv sync → config.toml。
+    純 Python なので Windows でもビルドは要らない。LLM は studio の同梱 LLM を使う。"""
+    from studio import mv_audio
+    d = cfg.component_dir("agent")
+    py = mv_audio.venv_python(d / ".venv", plat)
+    if not ensure_uv_on_path():
+        say("uv が見つかりません。setup.sh / setup.bat から実行してください(uv を入れます)。")
+        return False
+    if not d.is_dir():
+        say("  ※ 約 80MB のダウンロード(エージェントの本体と Python の依存)。数分で終わります")
+        if not git_clone(AGENT_REPO_URL, d):
+            return False
+    head = git_head(d, run)
+    if head != AGENT_COMMIT:
+        for step in (Step("agent: 固定の版の取得(git fetch)", ["git", "fetch", "--quiet", "origin"]),
+                     Step(f"agent: 固定の版({AGENT_COMMIT[:7]})に合わせる(git checkout)", ["git", "checkout", "--quiet", AGENT_COMMIT])):
+            if not run_step(step, d):
+                return False
+    if not py.is_file():
+        if not run_step(Step("agent: 仮想環境の作成(uv venv)", ["uv", "venv", "--python", "3.12", ".venv"]), d):
+            return False
+    if not run_step(Step("agent: 依存パッケージ(uv sync --frozen --no-dev)", ["uv", "sync", "--frozen", "--no-dev"]), d):
+        return False
+    conf = d / "config.toml"
+    if conf.is_file():
+        say(f"  設定はそのまま使います: {conf}")
+    else:
+        conf.write_text(agent_config_text(cfg, plat), encoding="utf-8")
+        say(f"  設定を書きました: {conf}(LLM は studio の同梱 LLM)")
+    (Path(cfg.root) / AGENT_DATA_SUB).mkdir(parents=True, exist_ok=True)
+    say(f"  入りました: {d}(管理役を起動すると、画面右上の「エージェント」から開けます)")
+    return True
+
+
 def setup_facecheck(cfg: Settings, plat: str = None, run: Callable = subprocess.run) -> bool:
     """顔照合の道具(insightface + onnxruntime + OpenCV)を <facecheck tools_dir>/.venv に入れる(studio/facecheck.py)。CPU で動く。
     モデル(buffalo_l、約 280MB)は初回の照合で <tools_dir>/models に取得される。"""
@@ -1698,10 +1750,15 @@ def setup_facecheck(cfg: Settings, plat: str = None, run: Callable = subprocess.
 
 
 def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> bool:
-    from studio import upscale
-    say(f"\n>>> 編集タブの AI 拡大の道具: {upscale.METHODS[method]['ja']}(置き場所 {upscale.tools_dir(cfg)})")
+    """任意の道具を 1 つ入れる。拡大の 3 方式のほか、顔照合(facecheck)と制作エージェント(agent)も同じ経路(--only の名前は UPSCALE_TARGETS)。"""
+    from studio import facecheck, upscale
     if method == "facecheck":
+        say(f"\n>>> 顔照合の道具(置き場所 {facecheck.tools_dir(cfg)})")
         return setup_facecheck(cfg)
+    if method == "agent":
+        say(f"\n>>> 制作エージェント(YUZU Creator Agent、置き場所 {cfg.component_dir('agent')})")
+        return setup_agent(cfg)
+    say(f"\n>>> 編集タブの AI 拡大の道具: {upscale.METHODS[method]['ja']}(置き場所 {upscale.tools_dir(cfg)})")
     if method == "realesrgan":
         return setup_realesrgan(cfg)
     if method == "seedvr2":
@@ -1749,9 +1806,17 @@ def print_summary(cfg: Settings, selected: list, mv: Optional[bool] = None, ups:
         say(f"           環境: {'あり' if mv else '未'}")
     if ups:
         from studio import upscale
+        from studio import facecheck
         for method, ok in ups.items():
-            say(f"  {'upscale-' + method:8} {upscale.METHODS[method]['ja']}(編集タブの AI 拡大)")
-            say(f"           場所: {upscale.tools_dir(cfg) / method}")
+            if method == "agent":
+                say(f"  {'agent':8} 制作エージェント(YUZU Creator Agent。画面右上の「エージェント」)")
+                say(f"           場所: {cfg.component_dir('agent')}")
+            elif method == "facecheck":
+                say(f"  {'facecheck':8} 顔照合の道具(MV・ショート動画の人物の同一性)")
+                say(f"           場所: {facecheck.tools_dir(cfg)}")
+            else:
+                say(f"  {'upscale-' + method:8} {upscale.METHODS[method]['ja']}(編集タブの AI 拡大)")
+                say(f"           場所: {upscale.tools_dir(cfg) / method}")
             say(f"           環境: {'あり' if ok else '未'}")
     start = ".\\run.bat" if is_win() else "./run.sh"
     say(f"\n起動: {start}   → ブラウザで http://{cfg.host}:{cfg.port}")
@@ -1779,6 +1844,9 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--lite", action="store_true", help="ライト版を入れる(docs/LITE.md。小さな重みと C++ のエンジン、約 55GB)。"
                                                       "オプション無しでも、小さな PC には自動でライト版をすすめる")
     p.add_argument("--full", action="store_true", help="フル版を入れる(ライト版をすすめられても聞かずに)")
+    p.add_argument("--agent", action="store_true", help="制作エージェント(YUZU Creator Agent、約 80MB。画面右上の「エージェント」)も入れる。"
+                                                       "オプション無しでも、エンジンを入れるときに聞く")
+    p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
     return p.parse_args(argv)
@@ -1857,6 +1925,8 @@ def _main(argv: list = None) -> int:
     enabled = [n for n in ORDER if n in cfg.component_names()]
     llm_only, only = split_llm(args.only)
     ups, rest = split_upscale(only)
+    if args.agent and "agent" not in ups:
+        ups.append("agent")
     if args.only.strip() and not rest:          # 拡大の道具・同梱 LLM だけ(エンジンも MV の道具も触らない)
         selected, want_mv, bad = [], False, []
     else:
@@ -1866,6 +1936,10 @@ def _main(argv: list = None) -> int:
         return 2
     want_llm = args.llm or llm_only
     models = not args.no_models
+    if not args.only.strip() and not args.no_agent and "agent" not in ups and not args.shortcut and not args.refresh_storage:
+        say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(約 80MB、CPU だけ。画面右上の「エージェント」で開く)。")
+        if ask_yes("  制作エージェントも入れますか?", default=True):
+            ups.append("agent")
     say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + (['llm'] if want_llm else []) + [TOOL_LABELS[m] for m in ups])}"
         + ("   [環境だけ。モデルは取得しません]" if not models else ""))
 

@@ -47,10 +47,11 @@ class ConfigTest(unittest.TestCase):
                          [20.0, 12.5, None, None, None, None])
 
     def test_repo_defaults_file(self):
-        s = load_settings()
+        from studio import config as C
+        s = Settings(C._read_toml(C.REPO_ROOT / "studio.toml"), C.REPO_ROOT)      # リポジトリの既定だけ(studio.local.toml の上書きは見ない)
         self.assertEqual(s.gpu_mode, "auto")
         self.assertEqual({n: c["port"] for n, c in s.components.items()},
-                         {"h3": 8611, "h3image": 8633, "ace": 8001, "aivis": 10101, "sdcpp": 8643, "acecpp": 8653})
+                         {"h3": 8611, "h3image": 8633, "ace": 8001, "aivis": 10101, "agent": 8710, "sdcpp": 8643, "acecpp": 8653})
 
 
 if __name__ == "__main__":

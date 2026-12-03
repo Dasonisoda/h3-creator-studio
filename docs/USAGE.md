@@ -474,6 +474,20 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 - 完成すると、最終の動画と **保存** が出る。
 - 管理役を再起動しても、途中の制作は一時停止として残る。**再開** で続きから進む。
 
+### 制作エージェント(任意の部品)
+
+会話でスタジオを動かす **YUZU Creator Agent**([github.com/animede/yuzu-creator-agent](https://github.com/animede/yuzu-creator-agent))を、スタジオの部品として入れられる。
+「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、素材の解析 → 制作 → 完成後の品質確認(顔照合の数値も使う)→ やり直しまで進める。
+生成・変更・削除は必ず画面の承認カードを通る。
+
+- 入れ方: setup の最後に「制作エージェントも入れますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
+  `components/agent/` に本体(固定の版)と Python の環境(約 80MB、CPU だけ、ビルド不要)が入り、`components/agent/config.toml` を setup が書く。
+- 使い方: 管理役を起動すると、エージェントも一緒に起動する(エンジンの欄に「YUZU Creator Agent」)。画面右上の **エージェント** で新しいタブ(http://127.0.0.1:8710)が開く。
+- LLM: 既定では管理役の同梱 LLM(`[llm]`、Gemma 4 E4B)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。
+  自分の LLM(別の llama-server、外部の OpenAI 互換 API)を使うなら、`components/agent/config.toml` の `[llm]` を `provider = "openai"` にして接続先を書く(setup を再実行しても上書きしない)。
+  品質確認には画像入力の効くモデルが要る。手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になった(エージェントのリポジトリの docs)。
+- 会話とプレビューは `outputs/agent/` に残る。ポートは `[components.agent] port`(既定 8710)。
+
 ### 顔照合(任意の道具)
 
 MV・ショート動画の各シーンに、参照した人物画像と同じ人物が映っているかを、見た目でなく **顔の埋め込み(insightface の ArcFace)の距離** で確かめる。
