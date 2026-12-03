@@ -4,3 +4,6 @@
 #jump-finished{align-self:flex-end;margin:8px 40px 0;font-size:12px;background:#e4edcd;border-color:#becd9e}@media(max-width:760px){#jump-finished{margin-right:16px}}
 .automation-budget{border-top:1px solid var(--line);margin-top:12px;padding:12px 0;display:flex;flex-wrap:wrap;gap:8px}.automation-budget strong,.automation-budget p{width:100%;margin:0}.automation-budget select{padding:6px;border:1px solid var(--line);background:var(--white);border-radius:6px}.automation-budget button{font-size:11px}
 .take-comparisons{max-width:850px;margin:24px auto}.comparison-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.comparison-grid .finished-card{min-width:0;margin:4px 0}.comparison-grid video{margin:12px 0}.comparison-grid strong{overflow-wrap:anywhere;font-size:12px}@media(max-width:760px){.comparison-grid{grid-template-columns:1fr}}
+
+.finished.stale{opacity:.62}.finished-prompt{margin-top:6px;overflow-wrap:anywhere}
+.finished-card.flash{animation:finished-flash 2.4s ease-out 1}@keyframes finished-flash{0%{box-shadow:0 0 0 4px #c9dc6a}70%{box-shadow:0 0 0 4px #c9dc6a}100%{box-shadow:none}}

@@ -87,21 +87,34 @@ class Media:
                         'duration_s':record.get('duration_s'), 'assembled':bool(data.get('project_id'))}
 
         # Recover finished originals from old history without rerunning an LLM or any generation.
+        # Also remember which prompt / direction each job or project came from (the tool_start right before its tool_result), so the
+        # finished card can say what it is (2026-12-03: the user mistook the previous output for the result of a new request).
         decoder = json.JSONDecoder()
+        prompts, last_start = {}, {}
         for event in snapshot.get('events',[]):
+            if event.get('kind') == 'tool_start' and isinstance(event.get('args'),dict):
+                text = event['args'].get('prompt') or event['args'].get('direction') or event['args'].get('concept') or event['args'].get('story')
+                if isinstance(text,str) and text.strip():
+                    last_start[event.get('name')] = text.strip()
+                continue
             if event.get('kind') != 'tool_result':
                 continue
             try:
                 data,_ = decoder.raw_decode(event.get('text','').lstrip())
-                collect(data)
             except (ValueError,TypeError):
-                pass
+                continue
+            if isinstance(data,dict):
+                origin = data.get('project_id') or data.get('job_id')
+                if origin and event.get('name') in last_start and origin not in prompts:
+                    prompts[origin] = last_start[event['name']]
+            collect(data)
         for watch in snapshot.get('watches',[]):
             collect(watch['data'])
         # The latest project/job results appear first; collapse repeated references to one file.
         seen, result = set(), []
         for item in reversed(list(outputs.values())):
             if item['url'] not in seen:
+                item['prompt'] = prompts.get(item['origin_id'])
                 result.append(item)
                 seen.add(item['url'])
         return result

@@ -42,3 +42,21 @@ def test_finished_path_still_confined_to_studio_outputs(config,tmp_path):
     data={'job_id':'done','status':'completed','outputs':[{'file':str(secret)}]}
     assert not media.finished({'watches':[{'data':data}]})
     store.db.close()
+
+
+def test_finished_output_carries_the_prompt_it_came_from(config):
+    """完成品の札に「どの指示の結果か」を添える: 直前の tool_start の prompt / direction を job_id・project_id で結びつける。"""
+    store=Store(config.data_dir); media=Media(config,store)
+    media.outputs.mkdir(parents=True)
+    one=media.outputs/'one.png'; one.write_bytes(b'1')
+    two=media.outputs/'two.png'; two.write_bytes(b'2')
+    def start(name,args):return {'kind':'tool_start','name':name,'args':args}
+    def result(name,data):return {'kind':'tool_result','name':name,'text':json.dumps(data)}
+    snapshot={'events':[start('generate_image',{'prompt':'a cherry blossom tree','wait':False}),
+                        result('generate_image',{'job_id':'job-1','status':'preparing'}),
+                        result('進捗監視',{'job_id':'job-1','status':'completed','outputs':[{'id':'m1','file':str(one)}]}),
+                        start('generate_image',{'prompt':'a deep valley','wait':False}),
+                        result('generate_image',{'job_id':'job-2','status':'completed','outputs':[{'id':'m2','file':str(two)}]})]}
+    items=media.finished(snapshot)
+    assert [(i['name'],i['prompt']) for i in items]==[('two.png','a deep valley'),('one.png','a cherry blossom tree')]
+    store.db.close()

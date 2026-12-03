@@ -221,8 +221,10 @@ function renderComparisons(chat) {
     section.append(grid);
   }
 }
+let latestFinished = null;    // [chat.id, 最新の完成品の url]。新しい完成品が増えたときだけ、そこへスクロールして目立たせる
 function renderFinished(chat) {
-  const key = JSON.stringify([chat.id,chat.finished]);
+  const waiting = (chat.watches || []).some(w => w.active);
+  const key = JSON.stringify([chat.id,chat.finished,waiting]);
   if ($('#finished') && key === finishedKey) return;
   finishedKey = key;
   let section = $('#finished');
@@ -231,8 +233,12 @@ function renderFinished(chat) {
   const items = chat.finished || [];
   $('#jump-finished').hidden = !items.length;
   section.hidden = !items.length;
-  if (!items.length) return;
-  section.append(el('div','eyebrow','FINISHED OUTPUTS'),el('h2','','完成品'));
+  section.classList.toggle('stale', waiting);
+  if (!items.length) { latestFinished = [chat.id, null]; return; }
+  const latest = items[0]?.url || null;
+  const isNew = latestFinished && latestFinished[0] === chat.id && latestFinished[1] !== latest;     // 同じ会話で、最新が入れ替わった
+  latestFinished = [chat.id, latest];
+  section.append(el('div','eyebrow','FINISHED OUTPUTS'),el('h2','', waiting ? '前回までの完成品(新しい生成を待っています…)' : '完成品'));
   section.append(el('p','small','生成・結合が完了した原本です。品質検査の結果とは別に表示しています。'));
   for (const [index,a] of items.entries()) {
     if (!a.url.startsWith('/media/')) continue;
@@ -246,8 +252,12 @@ function renderFinished(chat) {
     const links = el('div','finished-links');
     const open = el('a','','原本を開く'); open.href=a.url; open.target='_blank'; open.rel='noopener';
     const download = el('a','','ダウンロード'); download.href=a.url; download.download=a.name;
-    links.append(open,download); card.append(links,el('div','small',a.title)); section.append(card);
+    links.append(open,download); card.append(links,el('div','small',a.title));
+    if (a.prompt) card.append(el('div','small finished-prompt','指示: ' + (a.prompt.length > 160 ? a.prompt.slice(0,160) + '…' : a.prompt)));
+    if (index === 0 && isNew) card.classList.add('flash');
+    section.append(card);
   }
+  if (isNew) requestAnimationFrame(() => section.scrollIntoView({behavior:'smooth', block:'start'}));
 }
 let productionKey = '';
 $('#jump-finished').onclick = () => $('#finished')?.scrollIntoView({behavior:'smooth',block:'start'});
