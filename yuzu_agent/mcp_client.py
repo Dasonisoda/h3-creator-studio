@@ -69,7 +69,8 @@ class StudioMCP:
         except asyncio.CancelledError:
             raise
         except Exception:
-            self.error = "MCPに接続できません。Studioのパス・Python環境を確認し、エージェントを再起動してください。"
+            self.error = ("MCPに接続できません。Studio の仮想環境に MCP の部品(mcp)が無いか、[studio] root が違います。"
+                          "Studio のフォルダで setup --only agent(Windows は .\\setup.bat --only agent)を実行し、エージェントを再起動してください。")
         finally:
             error = self.error or "MCP接続が終了しました。"
             if not self.ready.done():
