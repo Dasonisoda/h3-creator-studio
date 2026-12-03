@@ -14,3 +14,11 @@ def test_studio_provider_needs_no_llm_endpoint(tmp_path):
     llm._studio = {"base_url": "http://127.0.0.1:8701/v1", "model": "gemma"}
     assert llm.base_url == "http://127.0.0.1:8701/v1" and llm.model == "gemma"
     tomllib.loads(cfg.read_text(encoding="utf-8"))
+
+
+def test_redact_with_no_key_leaves_text_alone(tmp_path):
+    from yuzu_agent.config import Config
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[llm]\nprovider = "studio"\n[studio]\nroot = "' + str(tmp_path) + '"\nurl = "http://127.0.0.1:8700"\n', encoding="utf-8")
+    c = Config.load(cfg)
+    assert c.redact('{"role": "assistant"}') == '{"role": "assistant"}'

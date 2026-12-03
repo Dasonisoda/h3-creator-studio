@@ -62,4 +62,6 @@ class Config:
             key = self.api_key()
         except RuntimeError:
             return value
+        if not key:          # provider = "studio" などキーが無いとき。"" を置き換えると全文字の間に [REDACTED] が入り、JSON が壊れる(2026-12-03)
+            return value
         return value.replace(key, "[REDACTED]")
