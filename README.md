@@ -5,7 +5,7 @@
 [YUZU Creator Studio](https://github.com/animede/h3-creator-studio)(画像・動画・音楽・口パク MV・ショート動画をローカルの GPU で作るスタジオ)を、
 **会話で動かす制作エージェント**。「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、スタジオの MCP ツールを使って
 素材の解析 → 制作 → 完成後の品質確認 → やり直しまで進めます。生成・変更・削除は必ず**画面の承認カード**を通り、進み具合は画面が監視するので、
-LLM を待たせません。
+LLM を待たせません。ヘッダーの **「おまかせ」** を ON にすると、その会話では承認カードを出さずに実行します(削除・中止だけは聞く。生成の開始は 1 時間に 6 回まで、超えたら承認カードに戻る。実行した操作はタイムラインに「おまかせで実行」の札が残る。`[app] auto_approve = true` で新しい会話の既定を ON に)。
 
 - 入口はブラウザ(http://127.0.0.1:8710)だけ。Discord や CLI はありません。
 - LLM は OpenAI 互換の API(llama.cpp の llama-server を想定)。**画像入力**(品質確認で生成物のコマを見る)に対応したモデルが要ります。
@@ -41,7 +41,7 @@ LLM を待たせません。
 A **conversational production agent** for [YUZU Creator Studio](https://github.com/animede/h3-creator-studio): ask for a music video from a song and
 an image, or for scene 4 to be redone as a wide shot at the window, and it drives the studio's MCP tools — material analysis, production,
 automatic quality review of the result, retries — with every generating / modifying / deleting step going through an **approval card** in the
-browser. Progress is watched by the page, so the LLM never blocks.
+browser. Progress is watched by the page, so the LLM never blocks. Switch **"おまかせ" (auto)** on in the header and that conversation runs without approval cards (deletions and cancellations still ask; at most 6 generation starts per hour, then it falls back to cards; every auto-run leaves an "おまかせで実行" note in the timeline; `[app] auto_approve = true` makes it the default for new conversations).
 
 - Browser only (http://127.0.0.1:8710). OpenAI-compatible LLM endpoint (llama.cpp's llama-server); the model must accept **image input** for the review.
   Validated with Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) — see [docs/llm-validation-20261202.md](docs/llm-validation-20261202.md).

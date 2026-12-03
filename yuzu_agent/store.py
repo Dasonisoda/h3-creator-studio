@@ -39,6 +39,13 @@ class Store:
           CREATE TABLE IF NOT EXISTS watches(chat TEXT,type TEXT,id TEXT,kind TEXT,data TEXT,
             active INTEGER,PRIMARY KEY(chat,type,id,kind));
         """)
+        # 2026-12-03: おまかせ(自動実行)モード。chats.auto = 1 の会話は承認カードを出さずに実行する。auto_runs は 1 時間あたりの生成開始の数を数える
+        try:
+            self.db.execute("ALTER TABLE chats ADD COLUMN auto INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass                                                   # 既に列がある
+        self.db.execute("CREATE TABLE IF NOT EXISTS auto_runs(chat TEXT,name TEXT,at REAL)")
+        self.db.commit()
         self.recover()
 
     def execute(self, query, params=()):
@@ -59,10 +66,24 @@ class Store:
             self.event(row["id"], "error", {"text": "再起動で会話処理が中断しました。Studio側の生成は継続している可能性があります。操作は再実行していません。"})
         self.execute("UPDATE chats SET status='idle'")
 
-    def new_chat(self):
+    def new_chat(self, auto=False):
         id_ = uid()
-        self.execute("INSERT INTO chats VALUES (?,?,?,?)", (id_, "新しい会話", "idle", time.time()))
+        self.execute("INSERT INTO chats(id,title,status,created,auto) VALUES (?,?,?,?,?)", (id_, "新しい会話", "idle", time.time(), 1 if auto else 0))
         return id_
+
+    def set_auto(self, chat, enabled):
+        """おまかせ(自動実行)の ON / OFF。画面の操作だけが呼ぶ(モデルのツールからは変えられない)。"""
+        self.execute("UPDATE chats SET auto=? WHERE id=?", (1 if enabled else 0, chat))
+
+    def auto_enabled(self, chat):
+        row = self.db.execute("SELECT auto FROM chats WHERE id=?", (chat,)).fetchone()
+        return bool(row and row["auto"])
+
+    def auto_runs(self, chat, since):
+        return self.db.execute("SELECT COUNT(*) FROM auto_runs WHERE chat=? AND at>?", (chat, since)).fetchone()[0]
+
+    def record_auto_run(self, chat, name):
+        self.execute("INSERT INTO auto_runs VALUES (?,?,?)", (chat, name, time.time()))
 
     def chat(self, id_):
         row = self.db.execute("SELECT * FROM chats WHERE id=?", (id_,)).fetchone()

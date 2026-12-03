@@ -158,6 +158,7 @@ async function refresh() {
   $('#title').textContent = characters.length > 80 ? characters.slice(0, 80).join('') + '…' : characters.join('');
   $('#title').title = heading;
   $('#state').textContent = labels[chat.status] || chat.status;
+  if (document.activeElement !== $('#auto')) $('#auto').checked = !!chat.auto;
   state.busy = chat.status !== 'idle'; $('#send').disabled = state.busy || uploading; $('#stop').hidden = !state.busy;
   if (chat.events.length && $('#empty')) $('#empty').remove();
   let added = false;
@@ -310,6 +311,7 @@ document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth
 document.addEventListener('drop', act(async e => { e.preventDefault(); dragDepth = 0; $('#drop-zone').classList.remove('dragover'); await uploadFiles([...e.dataTransfer.files]); }));
 $('#message').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!state.busy) $('#composer').requestSubmit(); } });
 $('#stop').onclick = act(async () => { await post(`/chats/${state.chat}/stop`); await refresh(); });
+$('#auto').onchange = act(async () => { if (!state.chat) return; await post(`/chats/${state.chat}/auto`, {enabled: $('#auto').checked}); await refresh(); });
 $('#test-connection').onclick = act(async () => { const b = $('#test-connection'); b.disabled = true; b.textContent = '画像入力も確認中…'; try { const r = await post('/connection-test'); showError(r.ok ? 'LLM接続OK · 画像認識: ' + (r.vision_status || '未確認') : '指定のモデルが見つかりません'); await connectionStatus(); } finally { b.disabled = false; b.textContent = 'LLM 接続を確認'; } });
 async function connectionStatus() {
   const status = await api('/status');

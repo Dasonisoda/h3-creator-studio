@@ -26,6 +26,10 @@ class ChatInput(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list, max_length=12)
 
 
+class AutoInput(BaseModel):
+    enabled: bool
+
+
 class Decision(BaseModel):
     approved: bool
 
@@ -117,7 +121,16 @@ def create_app(config=None, mcp=None, llm=None):
 
     @app.post("/api/chats")
     async def new_chat():
-        return {"id": store.new_chat()}
+        return {"id": store.new_chat(auto=config.auto_approve)}
+
+    @app.post("/api/chats/{chat}/auto")
+    async def set_auto(chat: str, body: AutoInput):
+        """おまかせ(自動実行)の ON / OFF。OFF にした瞬間から承認カードに戻る(進行中の生成は続く)。"""
+        require_chat(chat)
+        store.set_auto(chat, body.enabled)
+        store.event(chat, "notice", {"text": "おまかせ(自動実行)を ON にしました。削除・中止は聞きます。生成の開始は 1 時間に 6 回まで。" if body.enabled
+                                     else "おまかせ(自動実行)を OFF にしました。操作は承認カードで確認します。"})
+        return {"auto": body.enabled}
 
     @app.get("/api/chats/{chat}")
     async def get_chat(chat: str):

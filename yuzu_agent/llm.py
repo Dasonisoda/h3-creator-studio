@@ -17,6 +17,7 @@ class LLM:
         self._checked_at = 0
         self._probe_lock = asyncio.Lock()
         self._studio = {"base_url": "", "model": "", "context_tokens": 0}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
+        self._transport = None                                                  # テストで httpx.MockTransport を差す
 
     @property
     def base_url(self) -> str:
@@ -93,16 +94,24 @@ class LLM:
             await self.check_connection()
         return self.capabilities
 
+    RETRIES = 3          # 接続が切れたときの再試行(studio は GPU の空き具合で llama-server を CPU 版 / GPU 版に入れ替えるので、その瞬間の要求が切れる。2026-12-03)
+
     async def request(self, method, path, payload=None):
-        await self.resolve_studio()
         key = self.config.api_key()
-        try:
-            async with httpx.AsyncClient(base_url=self.base_url + "/", trust_env=False,
-                                         timeout=self.config.timeout, follow_redirects=False) as client:
-                r = await client.request(method, path, json=payload,
-                                         headers={"Authorization": f"Bearer {key}"} if key else {})
-        except httpx.HTTPError as exc:
-            raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None
+        for attempt in range(self.RETRIES):
+            await self.resolve_studio()
+            try:
+                async with httpx.AsyncClient(base_url=self.base_url + "/", trust_env=False, transport=self._transport,
+                                             timeout=self.config.timeout, follow_redirects=False) as client:
+                    r = await client.request(method, path, json=payload,
+                                             headers={"Authorization": f"Bearer {key}"} if key else {})
+                break
+            except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:      # 接続の失敗だけ再試行(タイムアウトは再試行しない)
+                if attempt + 1 >= self.RETRIES:
+                    raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None
+                await asyncio.sleep(3)
+            except httpx.HTTPError as exc:
+                raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None
         if r.status_code >= 300:
             # Do not leak headers, request bodies, or untrusted error pages.
             raise RuntimeError(f"LLM HTTP {r.status_code}。接続先・キー・モデルIDを確認してください。")

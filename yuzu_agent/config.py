@@ -25,6 +25,7 @@ class Config:
     tools: str = "full"           # "full" = 全ツール(43)。"core" = 制作に要る 18 個だけ(小さい LLM 向け。実測の目安は 10〜15 個、並列は 3 つまで)
     context_tokens: int = 0       # LLM の文脈長(トークン)。0 = 大きい(履歴は 65000 文字まで)。provider = "studio" では studio が返す値を使う
     thinking: str = "auto"        # "auto" = provider "studio" なら要求ごとに思考を ON(chat_template_kwargs.enable_thinking)、"openai" なら触らない。"on" / "off" で固定
+    auto_approve: bool = False    # 新しい会話の「おまかせ(自動実行)」の既定。ON でも削除・中止は聞き、生成の開始は 1 時間 6 回まで(agent.py の AUTO_LIMIT_PER_HOUR)
 
     @classmethod
     def load(cls, path: Path | None = None):
@@ -46,7 +47,8 @@ class Config:
                    max(1,min(float(app.get('min_free_gib',5)),1024)), provider,
                    "core" if str(llm.get("tools", "full")).strip().lower() == "core" else "full",
                    max(0, int(llm.get("context_tokens", 0) or 0)),
-                   str(llm.get("thinking", "auto")).strip().lower() if str(llm.get("thinking", "auto")).strip().lower() in ("auto", "on", "off") else "auto")
+                   str(llm.get("thinking", "auto")).strip().lower() if str(llm.get("thinking", "auto")).strip().lower() in ("auto", "on", "off") else "auto",
+                   bool(app.get("auto_approve", False)))
 
     def wants_thinking(self):
         """要求に enable_thinking = true を付けるか。Gemma 4 は思考 ON でツール呼び出しが正確になる(2026-12-03: E4B / 12B は思考 OFF だと本文に書くだけで呼ばない)。

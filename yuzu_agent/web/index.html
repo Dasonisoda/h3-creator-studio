@@ -16,7 +16,7 @@
     <div class="sidebar-bottom"><div id="connection">接続情報を取得中…</div><button id="test-connection">LLM 接続を確認</button><div class="small">localhost専用 · APIキーはサーバー側のみで使用</div></div>
   </aside>
   <main>
-    <header><div><span class="eyebrow">YUZU CREATOR AGENT · YOUR LOCAL CREATIVE PARTNER</span><h1 id="title">何をつくりましょう？</h1></div><span id="state" class="pill">待機中</span></header>
+    <header><div><span class="eyebrow">YUZU CREATOR AGENT · YOUR LOCAL CREATIVE PARTNER</span><h1 id="title">何をつくりましょう？</h1></div><div class="header-right"><label class="pill toggle" title="ON の間は承認カードを出さずに実行します(削除・中止は聞く。生成の開始は 1 時間に 6 回まで)"><input type="checkbox" id="auto"> おまかせ</label><span id="state" class="pill">待機中</span></div></header>
     <div id="alert" role="alert" hidden></div>
     <button id="jump-finished" type="button" hidden>完成品を見る ↓</button>
     <details id="production-panel"><summary>制作メモとシーン確認</summary><div id="production-content"></div></details>

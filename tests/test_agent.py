@@ -24,7 +24,8 @@ class MockMCP:
         self.tools = {"studio_status": tool("studio_status"),
             "generate_image": tool("generate_image", {"prompt": {"type": "string"}, "wait": {"type": "boolean"}}, ["prompt"]),
             "get_job": tool("get_job", {"job_id": {"type": "string"}, "wait_s": {"type": "integer"}}, ["job_id"]),
-            "upload_media": tool("upload_media", {"path": {"type": "string"}}, ["path"])}
+            "upload_media": tool("upload_media", {"path": {"type": "string"}}, ["path"]),
+            "enhance_prompt": tool("enhance_prompt", {"text": {"type": "string"}, "tab": {"type": "string"}}, ["text"])}
         self.calls = []
         self.error = None
         self.task = None
@@ -41,7 +42,8 @@ class MockMCP:
         self.calls.append((name, args))
         if self.fail:
             raise RuntimeError("MCP応答が不明です。")
-        data = {"job_id": "job-1", "status": "running"} if name == "generate_image" else {"ok": True}
+        data = ({"job_id": "job-1", "status": "running"} if name == "generate_image"
+                else {"prompt": "Wet autumn leaves on dark asphalt after rain, soft overcast light."} if name == "enhance_prompt" else {"ok": True})
         return {"content": [{"type": "text", "text": json.dumps(data)}]}
 
 
@@ -335,3 +337,94 @@ def test_mentions_tool_detects_tool_names_in_prose():
     assert mentions_tool("次に retry_scene の direction に英語で書きます", schemas)
     assert not mentions_tool("シーン 4 をやり直します。", schemas)
     assert not mentions_tool("my_retry_scene_helper", schemas)        # 別の識別子の一部は数えない
+
+
+async def test_auto_mode_runs_without_approval_and_leaves_a_notice(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat"}))
+    store.set_auto(chat, True)
+    agent.submit(chat, "画像")
+    await agent.tasks[chat]
+    assert [(n, a["prompt"]) for n, a in mcp.calls] == [("generate_image", "cat")]
+    assert not store.snapshot(chat)["approvals"]
+    assert store.db.execute("SELECT state FROM approvals").fetchone() is None          # 承認カードは作られない
+    events = store.snapshot(chat)["events"]
+    assert any(e["kind"] == "notice" and e["text"].startswith("おまかせで実行: generate_image") for e in events)
+    assert store.auto_runs(chat, 0) == 1
+    store.db.close()
+
+
+async def test_auto_mode_still_asks_for_destructive_calls(config):
+    agent, store, mcp, llm, chat = setup(config, call("delete_media", {"media_id": "m1"}))
+    mcp.tools["delete_media"] = tool("delete_media", {"media_id": {"type": "string"}}, ["media_id"])
+    store.set_auto(chat, True)
+    agent.submit(chat, "消して")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)                                              # 削除は必ず承認カード
+    assert a["name"] == "delete_media"
+    agent.decide(chat, a["id"], False)
+    await task
+    assert mcp.calls == []
+    store.db.close()
+
+
+async def test_auto_mode_falls_back_to_approval_after_hourly_limit(config):
+    from yuzu_agent.agent import AUTO_LIMIT_PER_HOUR
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "cat"}))
+    store.set_auto(chat, True)
+    for _ in range(AUTO_LIMIT_PER_HOUR):
+        store.record_auto_run(chat, "generate_image")
+    agent.submit(chat, "画像")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a["name"] == "generate_image"
+    assert any(e["kind"] == "notice" and "承認カードで確認" in e["text"] for e in store.snapshot(chat)["events"])
+    agent.decide(chat, a["id"], True)
+    await task
+    assert len(mcp.calls) == 1
+    store.db.close()
+
+
+async def test_api_auto_toggle_and_default_from_config(config):
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
+            h = {"X-Yuzu-Request": "1"}
+            chat = (await c.post("/api/chats", headers=h)).json()["id"]
+            assert (await c.get(f"/api/chats/{chat}", headers=h)).json()["auto"] == 0                 # 既定は OFF
+            assert (await c.post(f"/api/chats/{chat}/auto", headers=h, json={"enabled": True})).json() == {"auto": True}
+            snap = (await c.get(f"/api/chats/{chat}", headers=h)).json()
+            assert snap["auto"] == 1 and any(e["kind"] == "notice" and "ON" in e["text"] for e in snap["events"])
+            assert (await c.post(f"/api/chats/{chat}/auto", headers=h, json={"enabled": False})).status_code == 200
+            assert (await c.get(f"/api/chats/{chat}", headers=h)).json()["auto"] == 0
+            assert (await c.post(f"/api/chats/{chat}/auto", json={"enabled": True})).status_code == 403   # 画面の操作だけ(CSRF の印が要る)
+    app.state.store.db.close()
+
+
+async def test_japanese_image_prompt_is_rewritten_before_approval(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "雨に濡れた秋の落ち葉"}))
+    agent.submit(chat, "絵を作って")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a["args"]["prompt"].startswith("Wet autumn leaves")                          # 承認カードには英語の prompt
+    assert mcp.calls[0][0] == "enhance_prompt" and mcp.calls[0][1]["tab"] == "image"
+    agent.decide(chat, a["id"], True)
+    await task
+    assert [n for n, _ in mcp.calls] == ["enhance_prompt", "generate_image"]
+    assert mcp.calls[1][1]["prompt"].startswith("Wet autumn leaves")
+    assert any(e["kind"] == "notice" and "英語" in e["text"] for e in store.snapshot(chat)["events"])
+    store.db.close()
+
+
+async def test_english_image_prompt_is_left_alone(config):
+    from yuzu_agent.agent import needs_english
+    assert needs_english("雨に濡れた秋の落ち葉") and not needs_english("wet autumn leaves, rain") and not needs_english("")
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "a cat on a sofa"}))
+    agent.submit(chat, "絵")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a["args"]["prompt"] == "a cat on a sofa"
+    agent.decide(chat, a["id"], True)
+    await task
+    assert [n for n, _ in mcp.calls] == ["generate_image"]
+    store.db.close()

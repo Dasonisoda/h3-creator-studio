@@ -1,4 +1,6 @@
 
+import pytest
+
 
 def test_studio_provider_needs_no_llm_endpoint(tmp_path):
     """provider = "studio" なら [llm] の接続先・モデル・キーは要らず、studio に毎回聞く(llm.resolve_studio)。"""
@@ -49,3 +51,40 @@ def test_studio_python_picks_the_platform_venv(tmp_path):
     (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
     (tmp_path / ".venv" / "Scripts" / "python.exe").write_text("")
     assert studio_python(tmp_path) == tmp_path / ".venv" / "Scripts" / "python.exe"
+
+
+async def test_llm_request_retries_when_the_connection_drops(tmp_path, monkeypatch):
+    """studio が llama-server を入れ替えた瞬間に切れた要求は、少し待って同じ要求をやり直す(タイムアウトは対象外)。"""
+    import asyncio
+    import httpx
+    from yuzu_agent.config import Config
+    from yuzu_agent.llm import LLM
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[llm]\nbase_url = "http://llm.test/v1"\nmodel = "m"\napi_key_file = "' + str(tmp_path / "k") + '"\n[studio]\nroot = "'
+                   + str(tmp_path) + '"\nurl = "http://127.0.0.1:8700"\n', encoding="utf-8")
+    (tmp_path / "k").write_text("test-key-1234567890")
+    llm = LLM(Config.load(cfg))
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) < 3:
+            raise httpx.RemoteProtocolError("Server disconnected")
+        return httpx.Response(200, json={"data": [{"id": "m"}]})
+    llm._transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(asyncio, "sleep", lambda s: _noop())                      # 待ち時間なしで回す
+    assert await llm.models() == ["m"]
+    assert len(calls) == 3
+    calls.clear()
+
+    def always_down(request):
+        calls.append(1)
+        raise httpx.ConnectError("refused")
+    llm._transport = httpx.MockTransport(always_down)
+    with pytest.raises(RuntimeError, match="ConnectError"):
+        await llm.models()
+    assert len(calls) == LLM.RETRIES
+
+
+async def _noop():
+    return None

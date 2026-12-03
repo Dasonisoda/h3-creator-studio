@@ -5,6 +5,7 @@ import copy
 import json
 import hashlib
 import re
+import time
 from contextlib import suppress
 
 from jsonschema import Draft202012Validator
@@ -13,7 +14,7 @@ from .skills import load_skills
 from .store import uid
 from .production import Production, SCHEMAS, LOCAL_READ, openai_tools
 from .automation import Budgets
-from .resources import guard
+from .resources import guard, WRITES_MEDIA
 from .review_report import scene_version
 
 READ_ONLY = {"studio_status", "list_media", "get_job", "list_speakers", "list_projects",
@@ -22,6 +23,9 @@ MUTATING = {"generate_image", "generate_video", "generate_music", "generate_spee
             "delete_media", "enhance_prompt", "listen_song", "create_music_video", "create_short_video",
             "retry_scene", "select_scene_take", "control_project"}
 TERMINAL = {"completed", "failed", "cancelled"}
+# おまかせ(自動実行)でも必ず承認を聞く操作: 壊す方向のもの(削除・中止)
+ALWAYS_ASK = {"delete_media", "cancel_job"}
+AUTO_LIMIT_PER_HOUR = 6        # おまかせで 1 時間に始められる生成の数(超えたら承認カードに戻す: 作り続ける事故の歯止め)
 # [llm] tools = "core" のときに LLM へ出すツール(制作に要るものだけ。小さいモデルはツールが多いほど選び間違えるので 18 個に絞る)
 CORE_TOOLS = {"studio_status", "list_media", "get_project", "wait_for_project", "preview_scenes", "list_scene_takes",
               "generate_image", "generate_music", "create_music_video", "create_short_video", "retry_scene", "select_scene_take", "control_project",
@@ -66,6 +70,12 @@ def mentions_tool(text, schemas):
     """本文がツール名を挙げているか(「retry_scene を実行します」と書くだけで呼ばない小さいモデルの検出)。"""
     names = [t["function"]["name"] for t in schemas]
     return any(re.search(r"(?<![a-z_])" + re.escape(n) + r"(?![a-z_])", text) for n in names)
+
+
+def needs_english(text):
+    """生成の prompt が日本語など(非 ASCII が 3 割以上)か。H3-Image / H3 は英語の公式の書き方で最も正確で、日本語のままだと図表や文字を描くことがある(2026-12-03: 「雨に濡れた秋の落ち葉」→ 円グラフ)。"""
+    chars = [ch for ch in str(text or "") if not ch.isspace()]
+    return bool(chars) and sum(ord(ch) > 127 for ch in chars) / len(chars) >= 0.3
 
 
 def expects_int_list(prop):
@@ -207,6 +217,36 @@ class Agent:
                 self.tasks.pop(chat, None)
         task.add_done_callback(finished)
 
+    async def english_prompt(self, chat, name, prompt):
+        """日本語の prompt を studio の enhance_prompt(MiniMax 公式の書き方、英語)に通す。直せなければ元のまま(札で知らせる)。"""
+        tab = "image" if name == "generate_image" else "video"
+        try:
+            result = self.media.normalize(await self.mcp.call("enhance_prompt", {"text": prompt, "tab": tab}))
+            fixed = next((o["prompt"] for o in result["objects"] if isinstance(o, dict) and isinstance(o.get("prompt"), str) and o["prompt"].strip()), "")
+        except Exception as exc:                      # 強化の失敗で生成を止めない
+            self.store.event(chat, "notice", {"text": f"日本語の指示を英語に直せなかったので、そのまま生成します({type(exc).__name__})。"})
+            return prompt
+        if not fixed:
+            return prompt
+        self.store.event(chat, "notice", {"text": f"日本語の指示を MiniMax 公式の書き方(英語)に直しました: {fixed[:300]}"})
+        return fixed
+
+    def auto_approved(self, chat, name, args):
+        """おまかせ(自動実行)モードなら承認カードを出さずに実行する。削除・中止は必ず聞く。生成の開始は 1 時間に AUTO_LIMIT_PER_HOUR 回まで。
+        ON / OFF は画面(POST /api/chats/{id}/auto)だけが変えられる。実行した操作はタイムラインに「おまかせで実行」の札を残す。"""
+        if not self.store.auto_enabled(chat):
+            return False
+        if name in ALWAYS_ASK or (name == "control_project" and args.get("action") == "cancel"):
+            return False
+        starts = name in WRITES_MEDIA and not (name == "retry_scene" and args.get("render", True) is False)
+        if starts:
+            if self.store.auto_runs(chat, time.time() - 3600) >= AUTO_LIMIT_PER_HOUR:
+                self.store.event(chat, "notice", {"text": f"おまかせで 1 時間に {AUTO_LIMIT_PER_HOUR} 回の生成を始めたので、{name} は承認カードで確認します。"})
+                return False
+            self.store.record_auto_run(chat, name)
+        self.store.event(chat, "notice", {"text": f"おまかせで実行: {name} " + json.dumps(args, ensure_ascii=False)[:300]})
+        return True
+
     async def approval(self, chat, name, args):
         id_ = uid()
         future = asyncio.get_running_loop().create_future()
@@ -338,11 +378,13 @@ class Agent:
                     try:
                         args = self.validated(name, call["function"]["arguments"])
                         invalid_streak = 0
+                        if name in ("generate_image", "generate_video") and needs_english(args.get("prompt")):
+                            args["prompt"] = await self.english_prompt(chat, name, args["prompt"])     # 承認カードには直した後の prompt が出る
                         if name in ('record_scene_check','record_continuity_check','record_story_check') and not vision:
                             raise ValueError('画像認識が利用できないため、見たことに基づくシーン判定は保存できません。')
                         if name not in READ_ONLY | LOCAL_READ:
                             guard(self.config, name, args)
-                            automatic = self.budgets.consume(chat,name,args)
+                            automatic = self.budgets.consume(chat,name,args) or self.auto_approved(chat, name, args)
                             if automatic: approved = True
                             else: approval_id, approved = await self.approval(chat, name, args)
                             if not approved:
