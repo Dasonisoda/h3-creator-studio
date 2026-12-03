@@ -442,3 +442,23 @@ async def test_narrated_generation_is_forced_into_a_call(config):
     assert [n for n, _ in mcp.calls] == ["generate_image"]
     assert len(llm.requests) >= 2 and llm.requests[1][-1]["role"] == "user" and "実行されません" in llm.requests[1][-1]["content"]
     store.db.close()
+
+
+async def test_static_scripts_are_served_as_javascript(config, monkeypatch):
+    """Windows ではレジストリの .js が text/plain のことがあり、module script が読み込まれない。起動時に固定する。"""
+    import mimetypes
+    from yuzu_agent.server import register_mimetypes
+    mimetypes.init()
+    monkeypatch.setitem(mimetypes.types_map, ".js", "text/plain")
+    monkeypatch.setitem(mimetypes.types_map, ".mjs", "text/plain")
+    register_mimetypes()
+    assert mimetypes.guess_type("app.js")[0] == "text/javascript" and mimetypes.guess_type("x.mjs")[0] == "text/javascript"
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
+            for path in ("/static/app.js", "/static/chat-heading.mjs"):
+                r = await c.get(path)
+                assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript"), (path, r.headers.get("content-type"))
+            assert (await c.get("/static/style.css")).headers["content-type"].startswith("text/css")
+    app.state.store.db.close()

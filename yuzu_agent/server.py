@@ -1,6 +1,7 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
+import mimetypes
 import json
 import httpx
 from contextlib import asynccontextmanager
@@ -24,6 +25,14 @@ from .production import tool_summary
 class ChatInput(BaseModel):
     text: str = Field(min_length=1, max_length=12000)
     attachment_ids: list[str] = Field(default_factory=list, max_length=12)
+
+
+def register_mimetypes():
+    """画面の JS / CSS の Content-Type を固定する。Windows はレジストリの .js が text/plain になっていることがあり、
+    app.js(type="module")が「Strict MIME type checking」で読み込まれず、送信しても何も起きなかった(2026-12-03)。"""
+    for ext, mime in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"), (".html", "text/html"),
+                      (".json", "application/json"), (".svg", "image/svg+xml"), (".ico", "image/x-icon"), (".png", "image/png")):
+        mimetypes.add_type(mime, ext)
 
 
 class AutoInput(BaseModel):
@@ -253,6 +262,7 @@ def create_app(config=None, mcp=None, llm=None):
             filename=Path(resolved[0]).name if resolved[1]=='application/json' else None)
 
     web = Path(__file__).parent / "web"
+    register_mimetypes()
     app.mount("/static", StaticFiles(directory=web), name="static")
 
     @app.get("/")
