@@ -4,8 +4,9 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.2.4(2026-12-03 JST)** — Windows で制作エージェントの MCP が「未接続」になる件の修正(setup が mcp を入れる)。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
+**最新版: v2.2.5(2026-12-03 JST)** — Windows で制作エージェントの画面が何も反応しない件の修正(JS の MIME)。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.2.5**(2026-12-03): Windows で制作エージェントの画面のボタンが何も反応しない件の修正(`.js` が `text/plain` で返り、module script が読み込まれなかった。サーバが MIME を固定)
 - **v2.2.4**(2026-12-03): `setup --agent` が管理役の仮想環境に MCP の部品(`mcp`)を入れる(入れていなかったので、Windows ではエージェントが「MCP 未接続 · 0 tools」だった)。エージェントの接続エラーの文に原因と対処
 - **v2.2.3**(2026-12-03): 制作エージェントが「生成を開始します」と書くだけで画像を作らない(E4B)件の修正。操作を宣言しただけの返事は呼び直させ、「〜を描いて」はすぐ `generate_image`
 - **v2.2.2**(2026-12-03): 制作エージェントに **「おまかせ」**(会話ごとに承認カードなしで実行。削除・中止は聞く、生成の開始は 1 時間 6 回まで)。画像・動画の日本語の指示は MiniMax 公式の書き方(英語)に直してから生成(日本語のままだと図表を描くことがあった)。LLM の入れ替えで切れた要求をやり直す

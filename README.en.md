@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.2.4 (2026-12-03 JST)** — fixes the creator agent showing "MCP disconnected" on Windows (setup now installs mcp). History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.2.5 (2026-12-03 JST)** — fixes the creator agent page not responding on Windows (JS MIME type). History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.2.5** (2026-12-03): fixes the creator agent page not reacting to any button on Windows (`.js` came back as `text/plain`, so the module script was refused; the server now pins MIME types)
 - **v2.2.4** (2026-12-03): `setup --agent` installs the MCP package (`mcp`) into the supervisor's venv (it did not, so on Windows the agent showed "MCP 未接続 · 0 tools"). The agent's connection error now names the cause and the fix
 - **v2.2.3** (2026-12-03): fixes the creator agent (E4B) replying "starting generation" without making the call: a reply that only announces an action is re-asked with a forced tool call, and "draw me …" goes straight to `generate_image`
 - **v2.2.2** (2026-12-03): the creator agent gets **"おまかせ" (auto)** per conversation (runs without approval cards; deletions and cancellations still ask; at most 6 generation starts per hour). Japanese image / video prompts are rewritten into MiniMax's official English form before generating (raw Japanese sometimes produced charts). Requests cut by an LLM swap are retried
