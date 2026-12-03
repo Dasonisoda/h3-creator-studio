@@ -17,6 +17,7 @@ LLM を待たせません。
 1. YUZU Creator Studio を入れて起動しておく(http://127.0.0.1:8700)。
 2. `config.example.toml` を `config.toml` に写し、`[llm]`(接続先・モデル名・キーのファイル)と `[studio] root`(スタジオのフォルダ)を書く。
 3. `./run.sh`(初回は uv で `.venv` を作る)。ブラウザで http://127.0.0.1:8710 を開く。`./run.sh doctor` で接続の診断。
+4. 小さい LLM(Gemma 4 E4B など)を使うときは、`config.toml` の `[llm]` に `tools = "core"` を書くと、LLM に出すツールを制作に要る 18 個に絞る(小さいモデルはツールが多いほど選び間違える。思考 ON も効く)。
 
 ## 仕組みと知識を分けて持つ
 
@@ -44,7 +45,7 @@ browser. Progress is watched by the page, so the LLM never blocks.
   Validated with Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) — see [docs/llm-validation-20261202.md](docs/llm-validation-20261202.md).
 - Person identity is judged by the studio's deterministic **face check** (insightface), not by the LLM's eyes.
 
-**Setup**: install and start YUZU Creator Studio; copy `config.example.toml` to `config.toml` (LLM endpoint, model id, key file, studio root); `./run.sh`.
+**Setup**: install and start YUZU Creator Studio; copy `config.example.toml` to `config.toml` (LLM endpoint, model id, key file, studio root); `./run.sh`. With a small LLM (e.g. Gemma 4 E4B) set `tools = "core"` under `[llm]` to expose only the 18 production tools (small models mis-pick among many tools; thinking mode helps too).
 
 **Code and knowledge are licensed separately**: `yuzu_agent/` is Apache-2.0; `skills/` (production workflow, direction writing, review rules,
 finishing) is CC BY-NC-SA 4.0 with an additional permission for natural persons, including sole proprietors, to use it commercially
