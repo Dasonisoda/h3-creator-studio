@@ -16,6 +16,31 @@ class LLM:
         self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認"}
         self._checked_at = 0
         self._probe_lock = asyncio.Lock()
+        self._studio = {"base_url": "", "model": ""}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
+
+    @property
+    def base_url(self) -> str:
+        return self._studio["base_url"] if self.config.provider == "studio" else self.config.base_url
+
+    @property
+    def model(self) -> str:
+        return self._studio["model"] if self.config.provider == "studio" else self.config.model
+
+    async def resolve_studio(self):
+        """studio の同梱 LLM を起動してもらい、base_url とモデル名を受け取る(provider = "studio" のときだけ)。"""
+        if self.config.provider != "studio":
+            return
+        try:
+            async with httpx.AsyncClient(base_url=self.config.studio_url, trust_env=False, timeout=600) as client:
+                r = await client.post("/api/llm/ensure")
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Studioに接続できません ({type(exc).__name__})。Studioを起動してください。") from None
+        if r.status_code >= 300:
+            raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
+        js = r.json()
+        self._studio = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or "")}
+        if not self._studio["base_url"] or not self._studio["model"]:
+            raise RuntimeError("StudioがLLMの接続先を返しませんでした。")
 
     async def check_connection(self):
         async with self._probe_lock:
@@ -26,9 +51,9 @@ class LLM:
                 models = await self.request("GET", "models")
                 records = models.get("data", [])
                 ids = [r["id"] for r in records]
-                if self.config.model not in ids:
+                if self.model not in ids:
                     raise RuntimeError("設定されたモデルIDがサーバーにありません。")
-                record = next(r for r in records if r["id"] == self.config.model)
+                record = next(r for r in records if r["id"] == self.model)
                 advertised = record.get("architecture", {}).get("input_modalities", [])
                 # Probe real image acceptance; model metadata alone is not sufficient.
                 def chunk(kind, data):
@@ -37,7 +62,7 @@ class LLM:
                 png += chunk(b'IDAT',zlib.compress((b'\0'+bytes([50,180,70])*32)*32)) + chunk(b'IEND',b'')
                 try:
                     probe = await self.request("POST", "chat/completions", {
-                        "model": self.config.model, "messages": [{"role": "user", "content": [
+                        "model": self.model, "messages": [{"role": "user", "content": [
                             {"type": "text", "text": "画像の色を日本語で一語だけ答えてください。ツールは使わないでください。"},
                             {"type": "image_url", "image_url": {"url": "data:image/png;base64,"+base64.b64encode(png).decode()}}]}],
                         "tools": [{"type":"function","function":{"name":"connection_probe","description":"接続テスト用。実行不要。","parameters":{"type":"object","properties":{}}}}],
@@ -52,7 +77,7 @@ class LLM:
                         "image_advertised": "image" in advertised,
                         "vision_error": str(exc) if isinstance(exc, RuntimeError) else "画像応答形式を確認できません。"}
                 self._checked_at = time.monotonic()
-                return {"ok": True, "models": ids, "model": self.config.model, **self.capabilities}
+                return {"ok": True, "models": ids, "model": self.model, **self.capabilities}
             except Exception:
                 self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認（接続確認失敗）"}
                 raise
@@ -63,12 +88,13 @@ class LLM:
         return self.capabilities
 
     async def request(self, method, path, payload=None):
+        await self.resolve_studio()
         key = self.config.api_key()
         try:
-            async with httpx.AsyncClient(base_url=self.config.base_url + "/", trust_env=False,
+            async with httpx.AsyncClient(base_url=self.base_url + "/", trust_env=False,
                                          timeout=self.config.timeout, follow_redirects=False) as client:
                 r = await client.request(method, path, json=payload,
-                                         headers={"Authorization": f"Bearer {key}"})
+                                         headers={"Authorization": f"Bearer {key}"} if key else {})
         except httpx.HTTPError as exc:
             raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None
         if r.status_code >= 300:
@@ -84,7 +110,7 @@ class LLM:
         return [m["id"] for m in data.get("data", [])]
 
     async def complete(self, messages, tools):
-        payload = {"model": self.config.model, "messages": messages,
+        payload = {"model": self.model, "messages": messages,
             "tools": tools, "tool_choice": "auto", "parallel_tool_calls": False,
             "temperature": 0.2, "max_tokens": self.config.max_tokens}
         data = await self.request('POST','chat/completions',payload)

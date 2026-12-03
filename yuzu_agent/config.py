@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 class Config:
     base_url: str
     model: str
-    api_key_file: Path
+    api_key_file: Path            # provider = "studio" のときは使わない(Path("") が入る)
     studio_root: Path
     studio_url: str
     data_dir: Path
@@ -21,13 +21,17 @@ class Config:
     max_tokens: int = 8192
     retry_max_tokens: int = 16384
     min_free_gib: float = 5
+    provider: str = "openai"      # "openai" = [llm] の base_url / model を使う。"studio" = YUZU Creator Studio の同梱 LLM(POST <studio url>/api/llm/ensure で口を得る)
 
     @classmethod
     def load(cls, path: Path | None = None):
         path = path or Path(os.environ.get("YUZU_AGENT_CONFIG", ROOT / "config.toml"))
         with path.open("rb") as f:
             d = tomllib.load(f)
-        llm, studio, app = d["llm"], d["studio"], d.get("app", {})
+        llm, studio, app = d.get("llm", {}), d["studio"], d.get("app", {})
+        provider = str(llm.get("provider", "openai")).strip().lower()
+        if provider == "studio":                      # 接続先とモデルは studio に毎回聞く(studio が LLM を起動し、口を返す)
+            llm = {"base_url": "", "model": "", "api_key_file": "", **llm}
         data = Path(app.get("data_dir", "data"))
         if not data.is_absolute():
             data = path.resolve().parent / data
@@ -36,9 +40,11 @@ class Config:
                    app.get("port", 8710), llm.get("timeout_seconds", 180),
                    max(1024,min(int(llm.get('max_tokens',8192)),16384)),
                    max(1024,min(int(llm.get('retry_max_tokens',16384)),32768)),
-                   max(1,min(float(app.get('min_free_gib',5)),1024)))
+                   max(1,min(float(app.get('min_free_gib',5)),1024)), provider)
 
     def api_key(self) -> str:
+        if self.provider == "studio":
+            return ""
         key = os.environ.get("YUZU_AGENT_API_KEY", "").strip()
         if not key:
             try:
