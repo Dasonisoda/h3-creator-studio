@@ -22,6 +22,7 @@ class Config:
     retry_max_tokens: int = 16384
     min_free_gib: float = 5
     provider: str = "openai"      # "openai" = [llm] の base_url / model を使う。"studio" = YUZU Creator Studio の同梱 LLM(POST <studio url>/api/llm/ensure で口を得る)
+    tools: str = "full"           # "full" = 全ツール(43)。"core" = 制作に要る 18 個だけ(小さい LLM 向け。実測の目安は 10〜15 個、並列は 3 つまで)
 
     @classmethod
     def load(cls, path: Path | None = None):
@@ -40,7 +41,8 @@ class Config:
                    app.get("port", 8710), llm.get("timeout_seconds", 180),
                    max(1024,min(int(llm.get('max_tokens',8192)),16384)),
                    max(1024,min(int(llm.get('retry_max_tokens',16384)),32768)),
-                   max(1,min(float(app.get('min_free_gib',5)),1024)), provider)
+                   max(1,min(float(app.get('min_free_gib',5)),1024)), provider,
+                   "core" if str(llm.get("tools", "full")).strip().lower() == "core" else "full")
 
     def api_key(self) -> str:
         if self.provider == "studio":

@@ -1,0 +1,16 @@
+
+
+def test_studio_provider_needs_no_llm_endpoint(tmp_path):
+    """provider = "studio" なら [llm] の接続先・モデル・キーは要らず、studio に毎回聞く(llm.resolve_studio)。"""
+    import tomllib
+    from yuzu_agent.config import Config
+    from yuzu_agent.llm import LLM
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[llm]\nprovider = "studio"\n[studio]\nroot = "' + str(tmp_path) + '"\nurl = "http://127.0.0.1:8700"\n[app]\nport = 8711\n', encoding="utf-8")
+    c = Config.load(cfg)
+    assert c.provider == "studio" and c.base_url == "" and c.model == "" and c.api_key() == ""
+    llm = LLM(c)
+    assert llm.base_url == "" and llm.model == ""
+    llm._studio = {"base_url": "http://127.0.0.1:8701/v1", "model": "gemma"}
+    assert llm.base_url == "http://127.0.0.1:8701/v1" and llm.model == "gemma"
+    tomllib.loads(cfg.read_text(encoding="utf-8"))

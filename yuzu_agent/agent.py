@@ -22,6 +22,11 @@ MUTATING = {"generate_image", "generate_video", "generate_music", "generate_spee
             "delete_media", "enhance_prompt", "listen_song", "create_music_video", "create_short_video",
             "retry_scene", "select_scene_take", "control_project"}
 TERMINAL = {"completed", "failed", "cancelled"}
+# [llm] tools = "core" のときに LLM へ出すツール(制作に要るものだけ。小さいモデルはツールが多いほど選び間違えるので 18 個に絞る)
+CORE_TOOLS = {"studio_status", "list_media", "get_project", "wait_for_project", "preview_scenes", "list_scene_takes",
+              "generate_image", "generate_music", "create_music_video", "create_short_video", "retry_scene", "select_scene_take", "control_project",
+              "update_production", "analyze_materials", "compare_character", "record_scene_check", "check_resources"}
+MAX_CALLS = {"full": 4, "core": 3}      # 1 回の応答で受け付けるツール呼び出しの数
 # 判定の日本語 → ツールの enum(record_scene_check の verdict など)。会話の規則が日本語なので、モデルは日本語で書きがち
 VERDICT_WORDS = {"合格": "pass", "要修正": "revise", "判定保留": "uncertain", "保留": "uncertain", "未確認": "uncertain",
                  "確認済み": "confirmed", "確認": "confirmed", "未観測": "not_observed", "不明": "uncertain"}
@@ -85,7 +90,10 @@ class Agent:
             note = "[読み取り専用] " if name in READ_ONLY else "[実行前にユーザーの画面承認が必要] "
             tools.append({"type": "function", "function": {"name": name,
                 "description": note + tool.get("description", ""), "parameters": schema}})
-        return tools + openai_tools()
+        tools = tools + openai_tools()
+        if self.config.tools == "core":
+            tools = [t for t in tools if t["function"]["name"] in CORE_TOOLS]
+        return tools
 
     def validated(self, name, raw):
         schema = next((t["function"]["parameters"] for t in self.schemas() if t["function"]["name"] == name), None)
@@ -221,7 +229,7 @@ class Agent:
                         (chat,target['project'],target['kind'],target['index'],target['revision']))
                 # Reject malformed batches before recording/executing any call.
                 calls = answer.get("tool_calls") or []
-                if not isinstance(calls, list) or len(calls) > 4:
+                if not isinstance(calls, list) or len(calls) > MAX_CALLS.get(self.config.tools, 4):
                     raise RuntimeError("ツール呼び出し数または形式が不正です。操作を実行せず停止しました。")
                 seen = set()
                 for c in calls:
