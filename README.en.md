@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.2.2 (2026-12-03 JST)** — the creator agent gets an "auto" mode (no approval cards) and rewrites Japanese prompts into MiniMax's official English form before generating. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.2.3 (2026-12-03 JST)** — fixes the creator agent replying "starting generation" without generating anything. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.2.3** (2026-12-03): fixes the creator agent (E4B) replying "starting generation" without making the call: a reply that only announces an action is re-asked with a forced tool call, and "draw me …" goes straight to `generate_image`
 - **v2.2.2** (2026-12-03): the creator agent gets **"おまかせ" (auto)** per conversation (runs without approval cards; deletions and cancellations still ask; at most 6 generation starts per hour). Japanese image / video prompts are rewritten into MiniMax's official English form before generating (raw Japanese sometimes produced charts). Requests cut by an LLM swap are retried
 - **v2.2.1** (2026-12-03): the creator agent **runs on Windows** (a Linux-only call crashed it at startup; the studio MCP launch path too). Its header shows the name and the yuzu icon. When the agent is already installed, setup moves it to the pinned commit without asking
 - **v2.2.0** (2026-12-03): **the creator agent gets through a whole production on a 16GB-RAM PC** (still E4B): setup narrows the agent's tools to the 18 production ones, the agent turns thinking on per request, keeps its history within the context length the supervisor reports, and re-asks when a call is written as prose. New `[llm] model = "12b"` (Gemma 4 12B, for 8GB+ VRAM and 24GB+ RAM) and `[llm] ctx` (context length)
