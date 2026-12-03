@@ -16,7 +16,7 @@ class LLM:
         self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認"}
         self._checked_at = 0
         self._probe_lock = asyncio.Lock()
-        self._studio = {"base_url": "", "model": ""}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
+        self._studio = {"base_url": "", "model": "", "context_tokens": 0}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
 
     @property
     def base_url(self) -> str:
@@ -25,6 +25,11 @@ class LLM:
     @property
     def model(self) -> str:
         return self._studio["model"] if self.config.provider == "studio" else self.config.model
+
+    @property
+    def context_tokens(self) -> int:
+        """LLM の文脈長(トークン)。0 = 不明・大きい。studio の同梱 LLM は 16384 など小さいので、履歴をこれに収める(agent.py の history_budget)。"""
+        return self._studio["context_tokens"] if self.config.provider == "studio" else self.config.context_tokens
 
     async def resolve_studio(self):
         """studio の同梱 LLM を起動してもらい、base_url とモデル名を受け取る(provider = "studio" のときだけ)。"""
@@ -38,7 +43,8 @@ class LLM:
         if r.status_code >= 300:
             raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
         js = r.json()
-        self._studio = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or "")}
+        self._studio = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or ""),
+                        "context_tokens": max(0, int(js.get("context_tokens") or 0))}
         if not self._studio["base_url"] or not self._studio["model"]:
             raise RuntimeError("StudioがLLMの接続先を返しませんでした。")
 
@@ -109,10 +115,12 @@ class LLM:
         data = await self.request("GET", "models")
         return [m["id"] for m in data.get("data", [])]
 
-    async def complete(self, messages, tools):
+    async def complete(self, messages, tools, tool_choice="auto"):
         payload = {"model": self.model, "messages": messages,
-            "tools": tools, "tool_choice": "auto", "parallel_tool_calls": False,
+            "tools": tools, "tool_choice": tool_choice, "parallel_tool_calls": False,
             "temperature": 0.2, "max_tokens": self.config.max_tokens}
+        if self.config.wants_thinking():
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
         data = await self.request('POST','chat/completions',payload)
         try:
             choice = data["choices"][0]

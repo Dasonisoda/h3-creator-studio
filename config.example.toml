@@ -7,6 +7,10 @@
 provider = "openai"
 # tools = "core" なら、LLM に出すツールを制作に要る 18 個に絞る(E4B など小さいモデル向け。既定 "full" = 43 個)
 tools = "full"
+# context_tokens = LLM の文脈長(トークン)。書くと履歴をこれに収める(provider = "studio" では studio が返すので要らない。0 / 省略 = 大きい LLM)
+# context_tokens = 16384
+# thinking = "auto"(既定)なら provider = "studio" のときだけ要求ごとに思考を ON にする(Gemma 4 は思考 ON でツール呼び出しが正確)。自分の llama-server でも思考を使うなら "on"
+# thinking = "auto"
 base_url = "http://127.0.0.1:64650/v1"
 model = "models/gemma-4-26B-A4B-it-UD-IQ3_S.gguf"
 api_key_file = "~/.yuzu-agent-apikey"      # Bearer に載せる文字列を 1 行書いたファイル(llama-server に --api-key が無ければ中身は何でもよい)

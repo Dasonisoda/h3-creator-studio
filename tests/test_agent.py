@@ -306,3 +306,32 @@ async def test_background_monitor_error_stops_and_reports_once(config):
     assert store.snapshot(chat)["events"][0]["kind"] == "error"
     assert store.snapshot(chat)["watches"][0]["active"] == 0
     store.db.close()
+
+
+def test_history_budget_follows_context_size():
+    from yuzu_agent.agent import history_budget, estimate_tokens, SYSTEM
+    fixed = SYSTEM + json.dumps([{"name": "t" * 400}] * 18)
+    assert history_budget(0, fixed) == 65000                       # 文脈長が不明・大きい LLM は従来どおり
+    small, large = history_budget(16384, fixed), history_budget(32768, fixed)
+    assert 3000 <= small < large <= 65000
+    assert history_budget(1000, fixed) == 3000                     # 固定部分だけで溢れても最低限は残す
+    assert 2000 < estimate_tokens(SYSTEM) < 3500                   # 実測 2676(Gemma 4 のトークナイザ)
+
+
+def test_scene_lists_written_as_strings_are_parsed():
+    from yuzu_agent.agent import parse_int_list, expects_int_list
+    assert parse_int_list("3,4,5") == [3, 4, 5]
+    assert parse_int_list("1-8") == list(range(1, 9))
+    assert parse_int_list("[2, 3]") == [2, 3]
+    assert parse_int_list("3, x") is None and parse_int_list("8-1") is None
+    assert expects_int_list({"anyOf": [{"type": "array", "items": {"type": "integer"}}, {"type": "null"}]})
+    assert not expects_int_list({"type": "array", "items": {"type": "string"}}) and not expects_int_list(None)
+
+
+def test_mentions_tool_detects_tool_names_in_prose():
+    from yuzu_agent.agent import mentions_tool
+    schemas = [{"type": "function", "function": {"name": "retry_scene"}}, {"type": "function", "function": {"name": "get_project"}}]
+    assert mentions_tool("`retry_scene` を実行します。", schemas)
+    assert mentions_tool("次に retry_scene の direction に英語で書きます", schemas)
+    assert not mentions_tool("シーン 4 をやり直します。", schemas)
+    assert not mentions_tool("my_retry_scene_helper", schemas)        # 別の識別子の一部は数えない

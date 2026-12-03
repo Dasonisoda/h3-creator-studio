@@ -52,6 +52,66 @@ Studio内部のプロンプト生成LLMはこの会話LLMとは別設定です�
 SYSTEM = CORE + "\n" + load_skills()      # 制作の知識(skills/*.md。CC BY-NC-SA + 個人への追加許諾)はコード(Apache)と分けて持つ
 
 
+CHARS_PER_TOKEN = 1.8        # 履歴(日本語の本文 + JSON のツール結果)の 1 トークンあたりの文字数の控えめな目安(実測: 日本語の本文 2.0、英語の JSON 3.5)
+OUTPUT_RESERVE = 1536        # 答え(思考を含む)のために空けておくトークン
+IMAGE_TOKENS = 520           # 画像 1 枚のトークン(Gemma 4 の mmproj で実測 486)
+IMAGE_ALLOWANCE = 4          # 1 回の要求に入れる画像の上限(新しいものから)
+
+
+NOT_EXECUTED_NUDGE = ("本文に書くだけでは実行されません。いま書いた操作を、そのままツール呼び出しとして出してください(説明は不要。"
+                      "判定なら record_scene_check を 1〜2 シーンずつ)。")
+
+
+def mentions_tool(text, schemas):
+    """本文がツール名を挙げているか(「retry_scene を実行します」と書くだけで呼ばない小さいモデルの検出)。"""
+    names = [t["function"]["name"] for t in schemas]
+    return any(re.search(r"(?<![a-z_])" + re.escape(n) + r"(?![a-z_])", text) for n in names)
+
+
+def expects_int_list(prop):
+    """プロパティのスキーマが整数の配列を受けるか(anyOf / oneOf の中も見る)。"""
+    if not isinstance(prop, dict):
+        return False
+    for alt in [prop] + list(prop.get("anyOf") or []) + list(prop.get("oneOf") or []):
+        if isinstance(alt, dict) and alt.get("type") == "array" and (alt.get("items") or {}).get("type") in ("integer", "number"):
+            return True
+    return False
+
+
+def parse_int_list(text):
+    """"3,4,5" / "3 4 5" / "1-8" / "[1, 2]" を整数の配列に。読めなければ None(スキーマ検査のエラーに任せる)。"""
+    out = []
+    for part in re.split(r"[,\s]+", text.strip().strip("[]")):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d+)\s*-\s*(\d+)", part)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            if b < a or b - a > 64:
+                return None
+            out.extend(range(a, b + 1))
+        elif part.isdigit():
+            out.append(int(part))
+        else:
+            return None
+    return out or None
+
+
+def estimate_tokens(text):
+    """文字種で分けた粗い見積り(ASCII は 3.5 文字 / トークン、それ以外は 1.6 文字 / トークン)。"""
+    ascii_n = sum(1 for ch in text if ord(ch) < 128)
+    return int(ascii_n / 3.5 + (len(text) - ascii_n) / 1.6) + 1
+
+
+def history_budget(context_tokens, fixed_text, images=IMAGE_ALLOWANCE):
+    """履歴に使える文字数。context_tokens が 0(不明・大きい LLM)なら従来の 65000 文字。
+    小さい文脈(studio の同梱 LLM は 16384)では、固定部分(system + ツール定義 + 状態)と答えの分と画像の分を引いた残りに収める(2026-12-03: 12B の品質確認で 16384 を超えて HTTP 400)。"""
+    if not context_tokens:
+        return 65000
+    free = context_tokens - estimate_tokens(fixed_text) - OUTPUT_RESERVE - images * IMAGE_TOKENS
+    return max(3000, min(65000, int(free * CHARS_PER_TOKEN)))
+
+
 def context_messages(messages, budget=65000):
     """Keep complete user turns, so tool responses never lose their assistant call."""
     groups = []
@@ -106,6 +166,10 @@ class Agent:
         for key, value in list(args.items()):
             if isinstance(value, str) and value.strip() in VERDICT_WORDS:
                 args[key] = VERDICT_WORDS[value.strip()]
+            elif isinstance(value, str) and expects_int_list(schema.get("properties", {}).get(key)):
+                parsed = parse_int_list(value)           # 小さい LLM は scenes を "3,4,5" や "1-8" と書く(2026-12-03: E4B と 12B で実測)
+                if parsed is not None:
+                    args[key] = parsed
         errors = sorted(Draft202012Validator(schema).iter_errors(args), key=lambda e: list(e.path))
         if errors:
             detail = "; ".join(f"{'/'.join(str(x) for x in e.path) or '(root)'}: {e.message}"[:160] for e in errors[:3])
@@ -172,6 +236,7 @@ class Agent:
             capabilities = await self.llm.ensure_capabilities() if hasattr(self.llm, 'ensure_capabilities') else {"vision": False}
             vision = bool(capabilities.get('vision'))
             invalid_streak = 0
+            forced = False       # 「本文に書くだけ」の言い直しは 1 ターンに 1 回
             for _ in range(24):
                 self.store.status(chat, "thinking")
                 watched = self.store.snapshot(chat)["watches"]
@@ -201,9 +266,11 @@ class Agent:
                         event = next(user_events, {})
                         if '_image_assets' not in msg:
                             msg['_image_assets'] = [a['asset'] for a in event.get('attachments', []) if a.get('kind') == 'image' and a.get('asset')]
-                history = context_messages(history)
+                schemas = self.schemas()
+                history = context_messages(history, history_budget(getattr(self.llm, "context_tokens", 0),
+                                                                   messages[0]["content"] + state_message["content"] + json.dumps(schemas, ensure_ascii=False)))
                 # Include up to four most recent images, without persisting base64 in SQLite.
-                allowance = 4
+                allowance = IMAGE_ALLOWANCE
                 delivered_scenes = []
                 for msg in reversed(history):
                     msg.pop('_internal', None)
@@ -223,7 +290,16 @@ class Agent:
                     else:
                         msg['content'] = text
                 messages += history + [state_message]
-                answer = await self.llm.complete(messages, self.schemas())
+                answer = await self.llm.complete(messages, schemas)
+                # Small models (Gemma 4 E4B / 12B, 2026-12-03) often write "I will call retry_scene with ..." as prose and never emit
+                # the call. Once per turn, store that prose, tell the model it was not executed, and ask again with tool_choice=required.
+                if not answer.get("tool_calls") and not forced and isinstance(answer.get("content"), str) and mentions_tool(answer["content"], schemas):
+                    forced = True
+                    self.store.message(chat, json.loads(self.config.redact(json.dumps(answer, ensure_ascii=False))))
+                    self.store.event(chat, "assistant", {"text": answer["content"]})
+                    self.store.message(chat, {"role": "user", "content": NOT_EXECUTED_NUDGE, "_internal": True})
+                    messages += [{"role": "assistant", "content": answer["content"]}, {"role": "user", "content": NOT_EXECUTED_NUDGE}]
+                    answer = await self.llm.complete(messages, schemas, tool_choice="required")
                 for target in delivered_scenes:
                     self.store.execute('UPDATE scene_checks SET evidence=1 WHERE chat=? AND project=? AND kind=? AND idx=? AND revision=?',
                         (chat,target['project'],target['kind'],target['index'],target['revision']))
