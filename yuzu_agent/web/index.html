@@ -2,20 +2,21 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>YUZU · Creator Agent</title>
+  <title>YUZU Creator Agent</title>
+  <link rel="icon" href="/static/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/attachments.css">
   <script src="/static/app.js" type="module"></script>
 </head>
 <body>
   <aside>
-    <div class="brand"><span class="fruit">◉</span><div>YUZU<span class="subtitle">CHAT AGENT / LOCAL</span></div></div>
+    <div class="brand"><img src="/static/yuzu.png" alt="" class="fruit"><div>YUZU<span class="subtitle">CREATOR AGENT / LOCAL</span></div></div>
     <button id="new-chat" class="primary">＋ 新しい会話</button>
     <nav id="chats" aria-label="会話一覧"></nav>
     <div class="sidebar-bottom"><div id="connection">接続情報を取得中…</div><button id="test-connection">LLM 接続を確認</button><div class="small">localhost専用 · APIキーはサーバー側のみで使用</div></div>
   </aside>
   <main>
-    <header><div><span class="eyebrow">YOUR LOCAL CREATIVE PARTNER</span><h1 id="title">何をつくりましょう？</h1></div><span id="state" class="pill">待機中</span></header>
+    <header><div><span class="eyebrow">YUZU CREATOR AGENT · YOUR LOCAL CREATIVE PARTNER</span><h1 id="title">何をつくりましょう？</h1></div><span id="state" class="pill">待機中</span></header>
     <div id="alert" role="alert" hidden></div>
     <button id="jump-finished" type="button" hidden>完成品を見る ↓</button>
     <details id="production-panel"><summary>制作メモとシーン確認</summary><div id="production-content"></div></details>

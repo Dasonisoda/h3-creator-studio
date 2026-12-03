@@ -38,3 +38,14 @@ def test_thinking_follows_provider_unless_fixed(tmp_path):
     cfg.write_text('[llm]\nbase_url = "http://x/v1"\nmodel = "m"\napi_key_file = "k"\nthinking = "on"\n' + base, encoding="utf-8")
     c = Config.load(cfg)
     assert c.wants_thinking() and c.context_tokens == 0
+
+
+def test_studio_python_picks_the_platform_venv(tmp_path):
+    """studio の MCP サーバは studio の仮想環境の Python で動かす: Windows は .venv\\Scripts\\python.exe、それ以外は .venv/bin/python。"""
+    import os
+    from yuzu_agent.mcp_client import studio_python
+    if os.name != "nt":
+        assert studio_python(tmp_path) == tmp_path / ".venv" / "bin" / "python"
+    (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
+    (tmp_path / ".venv" / "Scripts" / "python.exe").write_text("")
+    assert studio_python(tmp_path) == tmp_path / ".venv" / "Scripts" / "python.exe"

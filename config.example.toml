@@ -19,7 +19,8 @@ max_tokens = 8192
 retry_max_tokens = 16384
 
 [studio]
-root = "/home/you/h3-creator-studio"       # YUZU Creator Studio のフォルダ(絶対パス。<root>/.venv/bin/python と <root>/agent/mcp_server.py を使う)
+root = "/home/you/h3-creator-studio"       # YUZU Creator Studio のフォルダ(絶対パス。<root>/.venv の Python と <root>/agent/mcp_server.py を使う)
+# root = 'C:\Users\you\h3-creator-studio'   # Windows は ' で囲む(\ をそのまま書ける)
 url = "http://127.0.0.1:8700"
 
 [app]

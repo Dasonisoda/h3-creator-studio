@@ -9,6 +9,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
+
+def studio_python(root):
+    """studio の仮想環境の Python(Linux / macOS は .venv/bin/python、Windows は .venv\\Scripts\\python.exe)。"""
+    win = root / ".venv" / "Scripts" / "python.exe"
+    return win if win.is_file() or os.name == "nt" else root / ".venv" / "bin" / "python"
+
 class StudioMCP:
     def __init__(self, config):
         self.config = config
@@ -33,9 +39,10 @@ class StudioMCP:
             root = self.config.studio_root
             # Only pass required environment; never pass the agent's LLM API key.
             env = {k: v for k, v in os.environ.items() if k in
-                   ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT")}
+                   ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT",
+                    "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT", "COMSPEC")}     # Windows の Python に要るもの
             env.update(YCS_URL=self.config.studio_url, YCS_LANG="ja")
-            params = StdioServerParameters(command=str(root / ".venv/bin/python"),
+            params = StdioServerParameters(command=str(studio_python(root)),
                 args=[str(root / "agent/mcp_server.py")], cwd=str(root), env=env)
             # Keep protocol diagnostics out of logs; errors exposed below are sanitized.
             with open(os.devnull, "w") as errlog:

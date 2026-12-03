@@ -4,8 +4,13 @@ import argparse
 import asyncio
 import json
 import os
-import fcntl
 from contextlib import contextmanager
+
+try:
+    import fcntl                      # Linux / macOS
+except ImportError:                   # Windows
+    fcntl = None
+    import msvcrt
 
 from .config import Config
 from .llm import LLM
@@ -16,15 +21,23 @@ from .mcp_client import StudioMCP
 def instance_lock(config):
     """Do not let a second launch recover the first process's live approvals."""
     config.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (config.data_dir / ".server.lock").open("a") as lock:
+    with (config.data_dir / ".server.lock").open("a+") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if fcntl is not None:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:                                            # Windows: 先頭 1 バイトをロックする(開いている間だけ有効)
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except (BlockingIOError, PermissionError, OSError):
             raise RuntimeError(f"既に起動しています: http://127.0.0.1:{config.port}") from None
         try:
             yield
         finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            else:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 async def doctor(config):
