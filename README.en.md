@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.2.0 (2026-12-03 JST)** — the creator agent gets through a whole production on 16GB-RAM PCs (still E4B). History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.2.1 (2026-12-03 JST)** — the creator agent now runs on Windows; its header shows the name and the yuzu icon. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.2.1** (2026-12-03): the creator agent **runs on Windows** (a Linux-only call crashed it at startup; the studio MCP launch path too). Its header shows the name and the yuzu icon. When the agent is already installed, setup moves it to the pinned commit without asking
 - **v2.2.0** (2026-12-03): **the creator agent gets through a whole production on a 16GB-RAM PC** (still E4B): setup narrows the agent's tools to the 18 production ones, the agent turns thinking on per request, keeps its history within the context length the supervisor reports, and re-asks when a call is written as prose. New `[llm] model = "12b"` (Gemma 4 12B, for 8GB+ VRAM and 24GB+ RAM) and `[llm] ctx` (context length)
 - **v2.1.0** (2026-12-03): `[llm] model = "26b-a4b"` (Gemma 4 26B A4B, ~12.5GB) for the bundled LLM; setup offers it on PCs with 32GB+ RAM and picks the VRAM tier from the free VRAM (all-GPU above 12GB, cached experts at 8 / 6 / 4GB). Its thinking mode makes the agent's tool calls reliable. Smaller PCs keep E4B
 - **v2.0.0** (2026-12-03): [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent) (drives the studio through conversation) installs as a component with `setup --agent`, opens from the "Agent" button and shares the bundled LLM. Copyright headers in every file; NOTICE asks derived apps for credit
@@ -474,6 +475,7 @@ Each engine is a **plain git clone** inside `components\`. To update, `git pull`
 | MiniMax-H3-Image | `components\minimax-h3-image-server` | `git pull` → `uv pip install --python .venv\Scripts\python.exe -r requirements-windows.txt` (Linux: `uv pip install --python .venv/bin/python -r requirements.txt`) → only when models changed, `.venv\Scripts\python.exe scripts\prepare_models.py` (Linux: `.venv/bin/python scripts/prepare_models.py`) |
 | ACE-Step | `components\ACE-Step-1.5-fast` | `git pull` → `.\setup.bat --12gb` (Linux: `./setup.sh --12gb --no-client`). If you also installed the XL models, drop `--12gb` |
 | AivisSpeech | `components\AivisSpeech-Engine` | Not git (a release build). Delete the folder and run the Studio's `setup` again to download it fresh |
+| Creator agent | `components\agent` | Do not `git pull` it yourself. Updating the Studio (`setup --no-models` below) moves it to the commit this version pins and adds any missing config lines (such as `tools = "core"`). On its own: `.\setup.bat --only agent` (Linux: `./setup.sh --only agent`) |
 
 For example, to update MiniMax-H3 on Windows:
 

@@ -4,8 +4,9 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.2.0(2026-12-03 JST)** — RAM 16GB の PC でも制作エージェントが一連の制作を通す(E4B のまま)。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
+**最新版: v2.2.1(2026-12-03 JST)** — 制作エージェントが Windows で動くように。ヘッダーに名称と柚子のアイコン。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.2.1**(2026-12-03): 制作エージェントが **Windows で動くように**(Linux 専用の呼び出しで起動時に落ちていた。studio の MCP の起動パスも)。エージェントのヘッダーに名称と柚子のアイコン。エージェント導入済みなら setup が聞かずに固定のコミットに合わせる
 - **v2.2.0**(2026-12-03): **RAM 16GB の PC でも制作エージェントが一連の制作を通す**(E4B のまま)。setup がエージェントのツールを 18 個に絞り、エージェントは要求ごとに思考 ON、管理役が返す文脈長に履歴を収め、本文に書くだけの呼び出しを言い直させる。`[llm] model = "12b"`(Gemma 4 12B、VRAM 8GB 以上かつ RAM 24GB 以上向け)と `[llm] ctx`(文脈長)を追加
 - **v2.1.0**(2026-12-03): 同梱 LLM に `[llm] model = "26b-a4b"`(Gemma 4 26B A4B、約 12.5GB)。RAM 32GB 以上の PC で setup が勧め、空き VRAM に応じて載せ方を変える(12GB 以上は全部 GPU、8 / 6 / 4GB 級はキャッシュ)。思考つきでエージェントのツール呼び出しが正確に。小さい PC は E4B のまま
 - **v2.0.0**(2026-12-03): [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent)(会話でスタジオを動かす制作エージェント)を `setup --agent` で部品として内蔵。右上の「エージェント」で開き、LLM は同梱のものを共有。各ファイルに著作権表示、NOTICE に派生アプリのクレジットの依頼
@@ -473,6 +474,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 | MiniMax-H3-Image | `components\minimax-h3-image-server` | `git pull` → `uv pip install --python .venv\Scripts\python.exe -r requirements-windows.txt`(Linux: `uv pip install --python .venv/bin/python -r requirements.txt`)→ モデルの更新があるときだけ `.venv\Scripts\python.exe scripts\prepare_models.py`(Linux: `.venv/bin/python scripts/prepare_models.py`) |
 | ACE-Step | `components\ACE-Step-1.5-fast` | `git pull` → `.\setup.bat --12gb`(Linux: `./setup.sh --12gb --no-client`)。XL モデルも入れているなら `--12gb` を外す |
 | AivisSpeech | `components\AivisSpeech-Engine` | git ではない(配布版)。フォルダを消して、Studio の `setup` をもう一度実行すると、取得し直す |
+| 制作エージェント | `components\agent` | 自分で `git pull` しない。Studio 自身の更新(下の `setup --no-models`)が、その版の固定のコミットに合わせ、設定に足りない行(`tools = "core"` など)を足す。単独なら `.\setup.bat --only agent`(Linux: `./setup.sh --only agent`) |
 
 たとえば Windows で MiniMax-H3 を更新するなら:
 

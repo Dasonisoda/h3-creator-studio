@@ -89,7 +89,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "332e25a41eb46bf4bdb7b9a164b46e66851b4b22"
+AGENT_COMMIT = "34d1427cde38a266d0c987ce1c02e780bfe6929d"
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
@@ -1969,9 +1969,15 @@ def _main(argv: list = None) -> int:
     want_llm = args.llm or llm_only
     models = not args.no_models
     if not args.only.strip() and not args.no_agent and "agent" not in ups and not args.shortcut and not args.refresh_storage:
-        say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(約 80MB、CPU だけ。画面右上の「エージェント」で開く)。")
-        if ask_yes("  制作エージェントも入れますか?", default=True):
+        from studio.components import agent_installed
+        if agent_installed(cfg):
+            # 入っているなら聞かずに、この版が固定しているコミットに合わせる(git pull → setup の更新の流れで、エージェントも新しくなる)
+            say("制作エージェント(YUZU Creator Agent)は入っているので、この版の固定のコミットに合わせます(--no-agent で触らない)。")
             ups.append("agent")
+        else:
+            say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(約 80MB、CPU だけ。画面右上の「エージェント」で開く)。")
+            if ask_yes("  制作エージェントも入れますか?", default=True):
+                ups.append("agent")
     # 大きい LLM(26B A4B)は RAM 32GB 以上の PC だけに勧める(エキスパートを RAM に置く。小さい PC は E4B のまま = 今までどおり)
     want_llm_model = args.llm_model
     if not want_llm_model and "agent" in ups and not args.only.strip() and str(cfg.llm.get("model") or "e4b") == "e4b":
