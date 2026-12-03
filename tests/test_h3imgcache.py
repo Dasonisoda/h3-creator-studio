@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MiniMax-H3-Image の本体のキャッシュの有無(studio/h3imgcache.py)と、画像タブ向けの GET /api/image/cache、ジョブの進み具合の文言。"""
 import tempfile
 import types

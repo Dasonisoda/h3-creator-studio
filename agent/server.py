@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """YUZU Creator Studio の MCP サーバ(試作): エージェント(Claude など)から、言葉の指示でスタジオを操作する口。
 MCP を使う人だけのもの(agent/ にまとめ、依存の mcp は agent/requirements.txt。スタジオ本体は mcp が無くても動く)。
 

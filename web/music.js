@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 音楽タブ: ACE-Step の「簡単」(ジャンル・テーマ・歌詞・キャプション)と「おまかせ」(一言から)、詳細設定、生成中のプランの表示。
 // ジャンルは、同梱のチップ 12 と、自作のチップ(AI が名前から定義を作る)と、チップの代わりに文で書く「自由に書く」から選ぶ。
 (() => {   // 他のタブと名前がぶつからないよう、タブごとに閉じる

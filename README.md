@@ -590,7 +590,10 @@ h3-creator-studio/
 
 ## ライセンス
 
-Apache License 2.0([LICENSE](LICENSE))。© 2026 YUZUKI(ゆずき)。再配布のときは著作権表示と [NOTICE](NOTICE) を保つ(Apache-2.0 第 4 条)。エンジンとモデルは、それぞれのライセンスに従う。MV のシーン分割と演出の組み立て(`studio/mvtools/`、`studio/mvscript.py`、`studio/mvclip.py`、`studio/mvdescribe.py`、`studio/mvsub.py`)は、同じ作者の [Minimax-H3-lipsync-mv](https://github.com/animede/Minimax-H3-lipsync-mv)(Apache-2.0)からの移植([NOTICE](NOTICE))。
+Apache License 2.0([LICENSE](LICENSE))。© 2026 YUZUKI(ゆずき)。再配布のときは著作権表示と [NOTICE](NOTICE) を保つ(Apache-2.0 第 4 条)。
+
+- **営利目的で使う企業・個人事業者の方へ**: 使われるときに、Issue か X([@uzuki425](https://x.com/uzuki425))で一言お知らせいただけると嬉しいです。お願いであって条件ではありません(許可は要りません)。
+- **このコードを使って新しいアプリを作るとき**: NOTICE を残し(Apache-2.0 第 4 条 (d))、「Based on YUZU Creator Studio by YUZUKI」のクレジットを文書と(あれば)About 画面に出してください。各ファイルの先頭の著作権表示も残してください。エンジンとモデルは、それぞれのライセンスに従う。MV のシーン分割と演出の組み立て(`studio/mvtools/`、`studio/mvscript.py`、`studio/mvclip.py`、`studio/mvdescribe.py`、`studio/mvsub.py`)は、同じ作者の [Minimax-H3-lipsync-mv](https://github.com/animede/Minimax-H3-lipsync-mv)(Apache-2.0)からの移植([NOTICE](NOTICE))。
 
 ## 謝辞
 

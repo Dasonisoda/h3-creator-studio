@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """動画・音声の補助: ffprobe で長さ・寸法を読み、ffmpeg で動画のサムネイルを作る。
 
 ffmpeg / ffprobe が PATH に無くても失敗にはしない(サムネイルと長さが空になるだけ)。その旨は 1 回だけログに出す。

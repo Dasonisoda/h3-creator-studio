@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """FLUX 3 Klein(stable-diffusion.cpp の sd-server)の画像のハンドラ(ライト版、docs/LITE.md)。
 
 仕事の種類は H3-Image と同じ(`h3image.t2i` / `h3image.edit`)で、版が lite のときだけこちらに送られる(handlers/__init__.py)。

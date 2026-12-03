@@ -591,7 +591,10 @@ The copyright and credits for the main engines are also shown at the bottom of t
 
 ## License
 
-Apache License 2.0 ([LICENSE](LICENSE)). © 2026 YUZUKI (ゆずき). When redistributing, keep the copyright notice and [NOTICE](NOTICE) (Apache-2.0 Section 4). Engines and models follow their own licenses. The Music Video scene splitting and direction assembly (`studio/mvtools/`, `studio/mvscript.py`, `studio/mvclip.py`, `studio/mvdescribe.py`, `studio/mvsub.py`) are ported from the same author's [Minimax-H3-lipsync-mv](https://github.com/animede/Minimax-H3-lipsync-mv) (Apache-2.0) ([NOTICE](NOTICE)).
+Apache License 2.0 ([LICENSE](LICENSE)). © 2026 YUZUKI (ゆずき). When redistributing, keep the copyright notice and [NOTICE](NOTICE) (Apache-2.0 Section 4).
+
+- **Companies and sole proprietors using it for profit**: a short note via an Issue or X ([@uzuki425](https://x.com/uzuki425)) would be appreciated. This is a request, not a condition (no permission is needed).
+- **Building a new application on this code**: keep NOTICE (Apache-2.0 Section 4(d)) and show the credit "Based on YUZU Creator Studio by YUZUKI" in its documentation and, if it has one, on its About screen. Keep the copyright line at the top of each file. Engines and models follow their own licenses. The Music Video scene splitting and direction assembly (`studio/mvtools/`, `studio/mvscript.py`, `studio/mvclip.py`, `studio/mvdescribe.py`, `studio/mvsub.py`) are ported from the same author's [Minimax-H3-lipsync-mv](https://github.com/animede/Minimax-H3-lipsync-mv) (Apache-2.0) ([NOTICE](NOTICE)).
 
 ## Acknowledgments
 

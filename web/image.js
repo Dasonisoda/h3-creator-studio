@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 画像タブ: 入力フォーム・参照画像のドロップ欄・ジョブの投入と進捗表示。
 (() => {   // 動画タブと名前がぶつからないよう、タブごとに閉じる
 const MAX_REFS = 16;

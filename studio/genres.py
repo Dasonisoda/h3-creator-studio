@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ジャンル: 音楽タブのジャンルの定義(同梱の 12 と、自作)。
 
 同梱のジャンルは songplan.GENRES(世界観の一行 vibe・場面 settings・感情 emotions)。自作のジャンルは、名前(と任意の一行の説明)から

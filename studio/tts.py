@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """AivisSpeech(音声合成)の利用: 話者の一覧と、文章 → WAV の合成。VOICEVOX 互換の API を使う。
 
 AivisSpeech は CPU で動くエンジンなので、必要なら scheduler.ensure("aivis") で起こしても GPU の常駐者は変わらない。

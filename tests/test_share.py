@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ジョブの同時実行: share の利用枠と載せる判定、レーンと公平さ、CPU のレーン。
 
 scheduler は本物(HTTP と procman だけ差し替え)、エンジンの仕事は run が gate を待つだけの偽物。

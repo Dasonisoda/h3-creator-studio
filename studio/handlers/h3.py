@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MiniMax-H3(動画・静止画)のハンドラ: T2VA / FL2VA / Ref2VA / T2I / Ref2I。
 
 エンジンの生成 API は、動画ができあがるまで返らない(数分〜最長 20 分ほど)同期の POST。

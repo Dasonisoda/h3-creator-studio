@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // ショート動画タブ: 物語・曲・セリフ・参照画像から、物語性のある短い動画を作る(H3 だけ。MV タブの仕組みが土台)。
 // 左 = 入力、右上 = いまの制作(進み・最終の動画・シーン)、右下 = 制作の履歴。ジョブは管理役の Director がつなぐので、ここは /api/short を見て操作するだけ。
 // 右側の画面(制作の進み・シーンの行・最終の動画・やり直し・結合し直し・履歴・削除)は MV タブと共通の仕組み(web/project.js の makeProjectPanel)。

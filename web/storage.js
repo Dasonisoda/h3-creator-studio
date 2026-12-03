@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 重みの置き場所(外付け SSD の「倉庫」と、内蔵 SSD の「作業場」。設計は docs/STORAGE.md)。エンジンの欄(web/app.js)が使う。
 // GET /api/storage の答えを覚える。読むのは、/api/status が置き場所を使っていると示すとき(エンジンに storage がある)か、外付けを使っているとき、
 // エンジンの欄を開いているときだけで、10 秒おき。内蔵への入れ直しの間は 2 秒おき(進み具合 progress_text を出す)。

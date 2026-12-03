@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """画風(studio/styles.py)と、それを使う各所(画像・動画のハンドラ、MV・ショート動画の演出、API、画面)の検査。"""
 import json
 import re

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ギャラリーの動画・画像を直接 AI で拡大する(POST /api/gallery/{id}/upscale と handlers/upscale.py の upscale.output、studio/upscale.py の画像の拡大)。
 道具は偽物(子プロセスは Python、実行は差し替え)。台帳は実物。"""
 import asyncio

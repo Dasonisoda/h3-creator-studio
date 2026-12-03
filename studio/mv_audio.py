@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MV の音声処理: 音声をそろえる・切る(ffmpeg)、ボーカルを分ける・曲をシーンに分ける(道具用の Python)。
 
 管理役の venv は軽く保つため、torch や librosa はここに入れない。setup(既定)か `setup --only mvtools` が作る components/mvtools/.venv(CPU 版 torch、

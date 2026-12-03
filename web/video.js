@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 動画タブ: 作り方(T2VA / FL2VA / Ref2VA / 静止画)・ドロップ欄・音声合成(TTS)・ジョブの投入。
 (() => {   // 画像タブと名前がぶつからないよう、タブごとに閉じる
   const MAX = { image: 9, video: 3, audio: 3 };

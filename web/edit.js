@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 編集タブ: ギャラリーの動画・画像・曲を、GPU を使わず ffmpeg だけでつなぎ・切り・色を変え・音を差し替える簡易編集(docs/SPEC.md 第 4 版)。
 // 左 = クリップの列・区間・操作、右上 = プレビュー動画と目盛り・書き出した動画、右下 = 編集プロジェクトの一覧(ギャラリーに切り替え可)。
 // 操作のたびに、いまの state(view.state)から新しい state をこの画面で組み立てて PUT /api/edit/{id}/state に送り、続けて POST /api/edit/{id}/preview。

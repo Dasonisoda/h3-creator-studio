@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """設定の読み込み: studio.toml(既定)→ studio.local.toml(個人の上書き)。"""
 import copy
 import logging

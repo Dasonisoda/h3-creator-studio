@@ -1,3 +1,4 @@
+/* Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0. SPDX-License-Identifier: Apache-2.0 */
 :root {
   color-scheme: dark;      /* スクロールバー・数の欄の矢印など、ブラウザのエンジンも暗い色で描かせる */
   --bg: #14161a; --panel: #1d2026; --line: #2d323b; --text: #e6e8ec; --muted: #8b93a1;

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """SeedVR2 の CLI(numz/ComfyUI-SeedVR2_VideoUpscaler の inference_cli.py、Apache-2.0)を、VAE の分割上限を差し替えて動かす。
 
 管理役(studio/upscale.py の run_seedvr2)が、components/upscale/seedvr2/.venv の Python で、作業フォルダを SeedVR2 の本体(repo)にして

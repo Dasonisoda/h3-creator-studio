@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """サーバの文言の英訳(studio/i18n.py と main.py のミドルウェア)。日本語の画面にはこれまでどおり日本語を返す。"""
 import ast
 import re

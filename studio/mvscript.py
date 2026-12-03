@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 # Ported from Minimax-H3-lipsync-mv (Apache-2.0, Copyright 2026 YUZUKI): app/services/llm.py の _extract_json / _scenario_request /
 # _identity_instruction / _subject_definition / frame_kind / _FRAME_LLM_GUIDANCE / _BACKGROUND_TEXT_GUIDANCE / _FRAME_SHOT_PREFIX /
 # format_h3_official_ref2va_prompt / enforce_reference_and_lipsync / generate_scenario。プロンプトの文言と整形の規則はそのままで、

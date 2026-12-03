@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """重みの置き場所(外付け SSD。web/storage.js の STORAGE と、web/app.js のエンジンの欄)の画面の整合:
 置き場所の 1 行の要素がエンジンの欄にある、storage.js が app.js より先に読まれる、使う API が契約どおり(docs/STORAGE.md の 5. API)、
 app.js がエンジンの行・同梱 LLM の行・畳んだ見出し・poll につないでいる。node があれば、偽の環境で storage.js を読み込み、

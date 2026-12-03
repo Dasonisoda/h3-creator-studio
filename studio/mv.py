@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """リップシンク MV の管理役(Director): 制作(プロジェクト)を持ち、ジョブを 1 つずつつないで 1 本の MV にする。
 
 流れ(それぞれが 1 つのジョブ): mv.analyze(曲の分析、CPU)→ [mv.listen(曲を LLM が聞いて、曲の内容を書く、CPU)]→ mv.script(演出を LLM が書く)→

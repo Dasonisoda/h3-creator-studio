@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ジョブの種類ごとのハンドラ。kind(例: h3image.t2i)から Handler を引く。"""
 from .. import edition
 from . import ace, acecpp, edit, h3, h3image, mv, sdcpp, short, upscale

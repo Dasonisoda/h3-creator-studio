@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MiniMax-H3 の量子化キャッシュ(<エンジン>/models/prequant)の有無と、参照モード(Ref2VA / Ref2I)にキャッシュが要るかどうか。
 
 エンジン(minimax-h3 の core/runner.py)は、重みを量子化キャッシュのファイルから流す構成(H3_GROUP_STREAM_HOST=file。Windows と、

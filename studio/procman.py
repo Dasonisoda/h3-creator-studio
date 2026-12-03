@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """子プロセスの起動・停止(Linux / Windows 共通)。親が死んだら子も道連れにする。"""
 import atexit
 import logging

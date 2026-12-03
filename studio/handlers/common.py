@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """エンジンのハンドラが共有する小さな道具: エラー文の取り出しと、生成物のダウンロード。"""
 from pathlib import Path
 

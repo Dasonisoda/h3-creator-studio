@@ -4,6 +4,12 @@ Copyright 2026 YUZUKI (ゆずき, github: animede)
 Licensed under the Apache License, Version 2.0 (see LICENSE). Keep this
 copyright notice and this NOTICE file when redistributing (Apache-2.0, §4).
 
+If you build a new application on this code (a fork, a port, or a program that
+includes parts of it), keep this file and show the credit
+  "Based on YUZU Creator Studio by YUZUKI (https://github.com/animede/h3-creator-studio)"
+in its documentation and, where there is an About screen, on that screen.
+(Keeping this NOTICE is required by Apache-2.0 §4(d); the on-screen credit is a request.)
+
 The files listed below were ported from Minimax-H3-lipsync-mv, by the same
 author, and carry their own headers describing the changes.
 

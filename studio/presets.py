@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """プリセット: 画像・動画・音楽・MV・ショート動画の各タブの入力欄の値に名前を付けて保存したもの。
 
 同梱のプリセット(リポジトリの presets/*.json。変更できない。複製して編集する)と、自分のプリセット(台帳の presets 表)を

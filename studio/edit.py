@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """編集タブの管理役(EditManager): 編集プロジェクトを持ち、状態(state)の更新・元に戻す・やり直し・プレビュー・書き出しを受け付ける。
 
 状態の検証・分割などの計算は studio/editclip.py、ffmpeg の実行は studio/handlers/edit.py(ジョブ edit.preview / edit.export。どちらも CPU のレーン)。

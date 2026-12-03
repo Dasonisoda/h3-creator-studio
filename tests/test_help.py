@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """「使い方」の窓の API(GET /api/help)と、説明の画像(/docs/img/)の配信。lifespan は使わない(ファイルを読むだけの口)。"""
 import tempfile
 import unittest

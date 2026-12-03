@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """道具を画面から入れる(MV タブ・ショート動画タブの「道具を入れる」、編集タブの拡大の「入れる」)。
 
 setup と同じ動きにするため、管理役の venv の Python で `scripts/setup.py --only <target> --no-models` を子プロセスとして動かす

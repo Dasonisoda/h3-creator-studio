@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """agent/mcp_server.py --setup: この PC のパスを入れた登録の手引き(mcp が入っていなくても動く)。"""
 import json
 import re

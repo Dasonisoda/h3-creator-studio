@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ショート動画のハンドラ: short.analyze / short.plan / short.script / short.scene / short.assemble。
 
 どのジョブをいつ入れるか(順番・一時停止・やり直し)は short.ShortDirector(mv.Director と同じ)が決める。ここは 1 つのジョブの仕事だけをして、結果を台帳の

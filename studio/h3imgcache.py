@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MiniMax-H3-Image の transformer キャッシュ(<エンジン>/models/cache/<量子化>_adaln_table<ステップ数の接尾辞>)の有無。
 
 エンジン(minimax-h3-image-server の app/engine.py _load_transformer)は、ステップ数ごとに AdaLN テーブル + 量子化済みの transformer を

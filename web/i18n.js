@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 画面の言語(日本語 / English)。ほかのスクリプトより先に読む。
 // 文字列は日本語の原文をそのまま鍵にして、英語の辞書 I18N_EN で引く(無ければ日本語のまま出し、console.debug で 1 回だけ知らせる)。
 // 切り替えは localStorage(yuzu.lang)に覚えて、ページを読み直す。

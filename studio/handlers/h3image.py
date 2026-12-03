@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """H3-Image(画像)のハンドラ: 参照画像のアップロード → ジョブ投入 → 進捗の取得 → 画像の取り込み。"""
 import asyncio
 import logging

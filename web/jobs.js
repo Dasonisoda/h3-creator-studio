@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // ジョブの投入・追跡・進捗表示(画像タブ・動画タブで共通)。進捗ブロックは生成物パネルの上部に 1 つだけある。
 
 // tab のジョブを扱う道具を作る。setBusy(bool) は 生成/中止 ボタンの切り替え、showMsg(text) は操作欄のメッセージ、

@@ -1,4 +1,6 @@
 #!/usr/bin/env python
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """配布用の zip を 2 つ作る(docs/LITE.md「別配布」): フル版と、LITE の目印と README-LITE.md を足したライト版。
 
 どちらも同じコミット(タグ)の `git archive` から作るので中身はずれない。ライト版の zip を展開して setup を実行すると、

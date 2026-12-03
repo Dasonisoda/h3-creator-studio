@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """web/viz.js(音楽の再生中のスペクトラム)の検査: 音楽タブのムード・ジャンルの選択肢との対応と、読み込みの順。
 viz.js の定義だけを DOM の無い node に読み込んで確かめる(画面は動かさない)。"""
 import json

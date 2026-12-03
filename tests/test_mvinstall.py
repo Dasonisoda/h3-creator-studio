@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """画面から MV の音声処理の道具を入れる(studio/mvinstall.py と POST /api/mv/tools/install)。子プロセスは偽物。"""
 import io
 import tempfile

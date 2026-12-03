@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """RTX Video Super Resolution(NVIDIA の nvidia-vfx)で動画・画像を 2〜4 倍に拡大する(動画は映像だけ。音声は呼び出し側の ffmpeg が元の動画から付ける)。
 
 管理役(studio/upscale.py の run_rtxvsr)が、components/upscale/rtxvsr/.venv の Python(torch cu128 + nvidia-vfx + av + numpy)で子プロセスとして

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ショート動画(第 3 版)の管理役: 入力の検証、シーンの切り方、次にやること。制作の進め方(一時停止・再開・中止・やり直し・結合し直し・削除・進み)は
 MV と同じ mv.Director で、ここの ShortDirector は、その種類ごとの違い(kind = "short"、ジョブ short.*、入力の検証、次にやること、画面に出す項目)だけを持つ。
 

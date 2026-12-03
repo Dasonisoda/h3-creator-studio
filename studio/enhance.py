@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """プロンプト強化: 各エンジンが持つ強化の API(H3 の /api/prompt/enhance、H3-Image の /api/prompts/enhance)を呼ぶ。
 
 プロンプトの作り込み自体はエンジンの側にある。エンジンは環境変数(H3_LLM_URL / H3IMG_LLM_BASE_URL)で

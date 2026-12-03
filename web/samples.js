@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // サンプルの欄(各タブの左上、プリセットの欄の下): 同梱の「作り方の見本」(samples/<id>/)を開き、読み込むと入力欄と素材(画像・曲)が見本のとおりになる。
 // 読み込みで素材(参照画像・曲)をギャラリーに 1 回だけ登録する(もう一度読み込んでも増えない。登録は管理役の POST /api/samples/{id}/load)。
 // 入力欄への反映だけで、生成はしない。サンプルが無いタブは、GET /api/samples?tab= が空なので、ボタンごと隠れたままになる。

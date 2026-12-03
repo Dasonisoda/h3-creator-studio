@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """setup の外付けの倉庫(scripts/setup.py の --storage <フォルダ> / --storage local / --refresh-storage)。速さ・フォーマットの調べと
 エンジンの手順は偽物、倉庫と studio.local.toml は一時フォルダ。"""
 import os

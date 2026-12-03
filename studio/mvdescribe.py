@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 # Ported from Minimax-H3-lipsync-mv (Apache-2.0, Copyright 2026 YUZUKI): app/services/llm.py の analyze_character(参照画像の見た目の解析:
 # system プロンプトと、答えの JSON の形 subject / face / hair / outfit / style / identity_anchor)。
 # modified: (1) 管理役の LLM(Llm.chat_image、1 往復)を呼ぶ非同期にした。(2) 見た目だけを読むよう、表情・場所・光・ポーズ・動作を除く指示を足した。

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """GPU エンジンの載せ替えと同居の状態機械。
 
 exclusive: 今 GPU にいるエンジンを空けてから、次のエンジンを載せる(常駐は 1 つ)。

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """管理役の FastAPI アプリ。画面(web/)と JSON API を 1 オリジンで配る。"""
 import argparse
 import asyncio

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """版(edition): フル版かライト版か(docs/LITE.md)。
 
 ライト版は別のアプリではなく「入っている部品の組」。見分け方は 2 つで、どちらかがあればライト版:

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """アングル(studio/angles.py)と、それを使う画像タブの edit(ハンドラ、API、画面)の検査。"""
 import re
 import unittest

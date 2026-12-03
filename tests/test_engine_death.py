@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """エンジンの死の見分けと 1 回のやり直し、RAM の少ない PC での CPU の手伝いの停止、同梱 LLM の欄、edit の出力のプロンプト(2026-11-26、Windows の実機の報告)。"""
 import asyncio
 import tempfile

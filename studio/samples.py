@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """サンプル: 同梱の「作り方の見本」(リポジトリの samples/<id>/)。入力欄の値と、参照に使う画像・曲、できあがりの動画を 1 つにまとめたもの。
 
 samples/<id>/sample.json = {id, tab, title, description, values, assets[{role, kind, file, description?, params?}], video, thumb, made, outline, license}。

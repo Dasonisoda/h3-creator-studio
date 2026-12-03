@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 音楽の再生中に出すスペクトラム(ビジュアライザ)。Easy Music(MIT、同じ作者 animede)の static/app.js から移植した。
 // 雰囲気テーマ 10 種と、描画 10 種(スペクトラム・波形・リング・粒子・脈動・オーロラ・花火・マトリックス・軌道・炎)は、元の式のまま移した。
 // Easy Music 固有のもの(JUKEBOX・背景画像・オーバーレイ・多言語・LLM での雰囲気取得)は持ち込んでいない。

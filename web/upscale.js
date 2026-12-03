@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 拡大(AI アップスケール)の共通部分: 道具の様子(GET /api/upscale/tools)・方式の導入(POST /api/upscale/tools/install)・選び(方式と倍率)の照らし合わせ・道具の欄。
 // 編集タブの書き出し(edit.js)と、生成物ビューアの「拡大」(gallery.js)が使う。方式の名前・使えない理由は、サーバの答えのまま出す。
 // 選んだ方式・倍率は、両方で同じ localStorage の edit-upscale({method, scale})に覚える(使えなくても動く)。

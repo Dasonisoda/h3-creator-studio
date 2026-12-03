@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 制作(MV タブ・ショート動画タブ共通)の右側の画面と操作: 制作の進み・シーンの行・最終の動画・やり直し・結合し直し・履歴・削除。
 // 2 つのタブは同じ台帳の制作(kind = mv / short)を、同じ形の API(/api/mv と /api/short)で操作するので、画面の仕組みは 1 つにして、
 // 違い(API の入口・タブ名・メタ行・シーンの行の補足・結合し直しの設定)だけを makeProjectPanel の設定で渡す。

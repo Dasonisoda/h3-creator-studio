@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """台帳: 生成物(outputs)とジョブを outputs/studio.db(SQLite 1 ファイル)に記録する。ギャラリーはここを見る。"""
 import json
 import sqlite3

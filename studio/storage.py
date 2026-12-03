@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """外付け SSD に重みを置く(docs/STORAGE.md の実装。ここが唯一の出どころ)。
 
 外付けを「倉庫」、内蔵 SSD の一部を「作業場」にする 2 段の置き方:

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """エンジンカタログ: 4 つのエンジンの起動コマンド・準備確認・GPU の空け方を 1 か所にまとめる。"""
 import os
 import sys

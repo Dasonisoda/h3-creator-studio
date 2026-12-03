@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ACE-Step 1.5 を acestep.cpp(ace-server)で動かす音楽のハンドラ(ライト版、docs/LITE.md)。
 
 仕事の種類と params、曲のプラン作り(prepare: 管理役の LLM)は handlers/ace.py と同じ。違いはエンジンの API だけ:

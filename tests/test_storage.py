@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """外付け SSD に重みを置く(studio/storage.py、docs/STORAGE.md): 設定・並び・環境変数・写す構成の判定・農場・写し・消す・取り込み・状態。
 倉庫と作業場は一時フォルダ。scheduler / components との組み合わせ(外れていれば断る・起動の前に写す・環境変数・書いた env が勝つ)も。"""
 import asyncio

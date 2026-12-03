@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ACE-Step(音楽)の簡単モードとおまかせ: 管理役の LLM で曲のプランを作り → ACE の LM で BPM・調を決め → 生成 → mp3 を取り込む。
 
 流れ(Easy Music と同じ):

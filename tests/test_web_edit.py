@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """編集タブの画面(web/edit.js)と web/index.html の整合: タブと入れ物がある、スクリプトが使う要素がページにある、使う API が契約どおり。
 node があれば、state を組み立てる純粋な関数(分ける・区間の削除・挿入・時間軸の変換)を、偽の DOM で edit.js を読み込んで確かめる。"""
 import re

@@ -1,4 +1,6 @@
 #!/usr/bin/env python
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """YUZU Creator Studio のセットアップ(setup.sh / setup.bat から呼ばれる)。
 
 エンジン(minimax-h3 / minimax-h3-image-server / ACE-Step-1.5-fast / AivisSpeech-Engine)を components/ に取り込み、

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """外付けの重みの API(GET /api/storage・POST /api/storage/check・POST /api/storage/relocalize・/api/status の storage)と、
 仕事に要る組の伝え方(Handler.needs → Operation.needs)、同梱 LLM の置き場所、「ローカルに入れ直す」の導入役。子プロセスは偽物。"""
 import asyncio

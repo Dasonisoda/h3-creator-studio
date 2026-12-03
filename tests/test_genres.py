@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """音楽タブの自作のジャンル: LLM での定義の作成と検証、名前の検査、API(作る・直す・消す)、画面の選択肢との対応。
 lifespan は使わず、台帳は一時フォルダ、LLM は偽物。"""
 import json

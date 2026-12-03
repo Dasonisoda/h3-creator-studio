@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """デスクトップのアイコンからの起動(studio.main の --open): URL、既に動いているかの確かめ、準備ができたらブラウザで開く。"""
 import unittest
 from unittest import mock

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ギャラリーの生成物(動画・画像)を 1 つ直接 AI で拡大するジョブ: upscale.output(v1.3.0。CPU のレーンの仕事で、エンジンは使わない)。
 
 POST /api/gallery/{id}/upscale(main.py)が plan() で検証し(方式・倍率・長辺の上限は studio/upscale.py の resolve。使えなければ 400)、

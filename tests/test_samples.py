@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """サンプル(samples/<id>/ の同梱の見本): 一覧・読み込み(素材のギャラリーへの 1 回だけの登録)・不正なサンプルの扱い・画面の配線。
 実物の samples/ の 2 つ(short-harbor-day / mv-starry-night)を使う。"""
 import json

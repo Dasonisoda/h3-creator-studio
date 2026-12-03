@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """顔照合(studio/facecheck.py)の検査: 判定の規則と、計算役の呼び方(計算役そのものは insightface が要るので偽物にする)。"""
 import json
 import tempfile

@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // ドラッグ&ドロップの共有部分: ドロップ欄の配線と、OS から落とされたファイルのアップロード。
 // ギャラリー・履歴の生成物(OUT_MIME)も、PC のファイル(Files)も、同じドロップ欄に落とせる。
 

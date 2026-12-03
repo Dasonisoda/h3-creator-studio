@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """「使い方」の窓(web/help.js)と web/index.html の整合: ボタンと窓の要素がある、スクリプトの読み込みの順が合っている。
 node があれば、Markdown の小さな変換(renderMarkdown)を、偽の DOM で help.js を読み込んで確かめる。"""
 import re

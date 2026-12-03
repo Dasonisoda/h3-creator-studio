@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """サーバが画面に返す文言の英訳(日本語・英語対応の 3 段目。2026-11-25)。
 
 方針:

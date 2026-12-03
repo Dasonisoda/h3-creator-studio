@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """GPU / CPU メモリ監視: nvidia-smi を 2 秒おきに読み、最新の値を保持する。"""
 import base64
 import collections

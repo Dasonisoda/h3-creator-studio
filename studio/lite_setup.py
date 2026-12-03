@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ライト版の setup(docs/LITE.md)。scripts/setup.py から呼ばれる。
 
 - 判定: VRAM 16GB 未満・CPU メモリ 30GB 未満・ディスクの空き 145GB 未満のどれかならライト版をすすめる(`recommend`)。

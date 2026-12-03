@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """顔照合: MV・ショート動画の参照人物画像と、各シーンの動画のコマの顔を、決定論の顔埋め込み(insightface buffalo_l、ArcFace)で比べる。
 
 なぜ: エージェント(LLM)の目で「同じ人物か」を判定させると当てにならない(2026-12-02 の検証で、花の参照画像と女性のコマを「一致」と

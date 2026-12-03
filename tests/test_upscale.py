@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """編集タブの書き出しの AI 拡大(studio/upscale.py と /api/upscale/tools)。子プロセスは Python の偽物、道具のファイルは空のファイル。"""
 import asyncio
 import os

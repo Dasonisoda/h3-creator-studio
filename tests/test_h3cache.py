@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """参照モード(Ref2VA / Ref2I)に要る H3 のキャッシュ(studio/h3cache.py): 要る構成かの判定(エンジンの _group_stream_host_hint を写したもの)、
 キャッシュの有無、作るコマンド、案内の文と英訳、/api/jobs の断り方、画面(案内の出し方)。"""
 import io

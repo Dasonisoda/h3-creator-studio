@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """GPU が 2 枚以上ある PC でエンジンを 1 枚に寄せる処理と、仮想環境が不完全なときの文(2026-11-26)。"""
 import os
 import unittest

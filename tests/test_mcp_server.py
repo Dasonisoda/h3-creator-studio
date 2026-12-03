@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MCP サーバ(agent/server.py): 道具の一覧、スタジオの API への呼び方、断られたときの文、ファイルの場所。スタジオは偽物(MockTransport)。
 MCP の部品(mcp)は MCP を使う人だけが入れる(agent/requirements.txt)ので、入っていなければ全部飛ばす。"""
 import asyncio

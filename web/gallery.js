@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 生成物の共有部分: ギャラリー(全タブ共通)・履歴・生成物ビューア・タブ切り替え・ドラッグ元。
 const OUT_MIME = "application/x-studio-output";     // ドラッグするデータ: 生成物の ID
 const KIND_LABEL = { image: t("画像"), video: t("動画"), audio: t("音楽") };

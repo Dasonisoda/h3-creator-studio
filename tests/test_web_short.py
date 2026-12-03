@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """ショート動画タブの画面(web/short.js・web/project.js)と web/index.html の整合: スクリプトが使う要素がページにあり、読み込みの順が合っている。
 MV タブ(web/mv.js)と共通のエンジン(makeProjectPanel)を使っていることも確かめる。"""
 import re

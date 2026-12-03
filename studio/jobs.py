@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """スタジオ共通のジョブ実行: レーンごとの順番と、仕事を割り当てる dispatcher。
 
 ジョブは「エンジンを ensure(必要なら載せ替え)→ 種類ごとのハンドラがエンジンの API を呼ぶ」の順に流れる。

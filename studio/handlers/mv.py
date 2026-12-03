@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """MV(ミュージックビデオ。歌わせるリップシンクと、歌わせないイメージ MV)のハンドラ: mv.analyze / mv.listen / mv.script / mv.scene / mv.assemble。
 
 どのジョブをいつ入れるか(順番・一時停止・やり直し)は mv.Director が決める。ここは 1 つのジョブの仕事だけをして、結果を台帳の mv_projects に書く

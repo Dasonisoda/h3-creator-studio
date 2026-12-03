@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """AI 拡大(2 倍・3 倍・4 倍。v1.3.0)。方式の一覧・使えるかの判定・倍率の検証・拡大の実行をここにまとめる。
 使う口は 2 つ: 編集タブの書き出し(handlers/edit.py)と、ギャラリーの動画・画像を 1 つ直接拡大するジョブ(handlers/upscale.py の upscale.output)。
 

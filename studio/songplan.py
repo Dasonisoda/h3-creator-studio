@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """曲のプラン: テーマ・歌詞・キャプションを、管理役の LLM への 1 回の呼び出しで作る。
 
 ACE-Step-1.5-fast の easy-music(services/llm_service.py の generate_song_plan ほか)を移したもの。

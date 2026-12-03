@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // プリセットの欄(画像・動画・音楽・MV・ショート動画タブ共通): 入力欄の値に名前を付けて保存し、選ぶと入力欄へ反映する。
 // 同梱のプリセット(presets/*.json)は変更できず(複製して編集する)、自分のプリセットは台帳(/api/presets)に入る。
 // 反映は入力欄を書き換えるだけで、生成はしない。参照画像・曲・フレームなどの生成物はプリセットに含めない。

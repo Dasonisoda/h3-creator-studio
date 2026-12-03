@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """YUZU Creator Studio の MCP サーバの起動口(エージェントの MCP の設定から、このファイルを Python で起こす)。
 
   Linux:   <スタジオ>/.venv/bin/python <スタジオ>/agent/mcp_server.py

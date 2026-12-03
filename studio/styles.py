@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """画風(画像・動画・MV・ショート動画で共通の設定)。プロンプトの入力欄には入れず、生成のときにサーバーが英語の指示を足す。
 
 ここが画風の一覧の唯一の出どころ(GET /api/styles が画面に返す)。

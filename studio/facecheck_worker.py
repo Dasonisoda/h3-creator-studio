@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """顔照合の計算役(studio の外の Python で動かす: insightface + onnxruntime + OpenCV の入った venv。studio のパッケージは読み込まない)。
 
   <python> studio/facecheck_worker.py compare <参照画像> <動画1> [<動画2> ...] [--frames N]

@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """テストの共通の下ごしらえ。
 
 この PC だけの上書き(studio.local.toml)のうち、テストの結果を変えるものを既定に戻す: 顔照合の計算役の Python([facecheck] python)が

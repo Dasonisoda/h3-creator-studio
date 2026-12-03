@@ -1,3 +1,5 @@
+// Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 // 「使い方」の窓: 右上のボタンで開く、動かせて大きさを変えられる窓。中身は docs/USAGE.md(/api/help)を、小さな Markdown 変換で描く。
 // いまのタブの節から表示し、左の目次(## の見出し)で飛べる。窓の位置と大きさは localStorage に覚える。
 const HELP_GITHUB = `https://github.com/animede/h3-creator-studio/blob/main/docs/${LANG === "en" ? "USAGE.en.md" : "USAGE.md"}`;

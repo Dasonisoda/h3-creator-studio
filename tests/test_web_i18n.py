@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """画面の日本語 / English の切り替え(web/i18n.js)。
 - i18n.js が最初に読まれる。
 - index.html の data-i18n* と、web/*.js の t("…") の鍵が、英語の辞書 I18N_EN にすべてある。

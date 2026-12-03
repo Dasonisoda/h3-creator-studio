@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """アングル(画像タブの edit だけの設定)。プロンプトの入力欄には入れず、生成のときにサーバーが英語の指示を足す。
 
 ここがアングルの一覧の唯一の出どころ(GET /api/angles が画面に返す)。

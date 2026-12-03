@@ -1,3 +1,5 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """拡大(AI アップスケール)の共通部分(web/upscale.js の UPSCALE)と、生成物ビューアの「拡大」(web/gallery.js・web/index.html)の整合:
 ボタンと欄がページにある、gallery.js が使う要素がページにある、使う API が契約どおり(POST /api/gallery/{id}/upscale → GET /api/jobs/{id} で追う)、
 upscale.js が gallery.js・edit.js より先に読まれる。node があれば、偽の環境で upscale.js を読み込み、選びの照らし合わせ・道具の読み・導入を確かめる。"""
