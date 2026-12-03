@@ -56,7 +56,7 @@ class MockLLM:
         self.answers = list(answers)
         self.requests = []
 
-    async def complete(self, messages, tools):
+    async def complete(self, messages, tools, tool_choice="auto"):
         self.requests.append(messages)
         return self.answers.pop(0) if self.answers else {"role": "assistant", "content": "確認しました。"}
 
@@ -335,8 +335,10 @@ def test_mentions_tool_detects_tool_names_in_prose():
     schemas = [{"type": "function", "function": {"name": "retry_scene"}}, {"type": "function", "function": {"name": "get_project"}}]
     assert mentions_tool("`retry_scene` を実行します。", schemas)
     assert mentions_tool("次に retry_scene の direction に英語で書きます", schemas)
-    assert not mentions_tool("シーン 4 をやり直します。", schemas)
+    assert not mentions_tool("シーン 4 の構図は窓際の引きがよいと思います。", schemas)
     assert not mentions_tool("my_retry_scene_helper", schemas)        # 別の識別子の一部は数えない
+    assert mentions_tool("承知いたしました。「桜の木」の画像を生成します。\n生成を開始します。", schemas)     # 操作の宣言だけで呼ばない
+    assert mentions_tool("シーン 4 をやり直します。", schemas)
 
 
 async def test_auto_mode_runs_without_approval_and_leaves_a_notice(config):
@@ -427,4 +429,16 @@ async def test_english_image_prompt_is_left_alone(config):
     agent.decide(chat, a["id"], True)
     await task
     assert [n for n, _ in mcp.calls] == ["generate_image"]
+    store.db.close()
+
+
+async def test_narrated_generation_is_forced_into_a_call(config):
+    """「生成を開始します。」とだけ返してツールを呼ばない応答は、1 回だけ tool_choice = required で聞き直す。"""
+    narrated = {"role": "assistant", "content": "承知いたしました。「桜の木」の画像を生成します。\n\n生成を開始します。"}
+    agent, store, mcp, llm, chat = setup(config, narrated, call("generate_image", {"prompt": "a cherry tree in full bloom"}))
+    store.set_auto(chat, True)
+    agent.submit(chat, "桜の木を描いて")
+    await agent.tasks[chat]
+    assert [n for n, _ in mcp.calls] == ["generate_image"]
+    assert len(llm.requests) >= 2 and llm.requests[1][-1]["role"] == "user" and "実行されません" in llm.requests[1][-1]["content"]
     store.db.close()
