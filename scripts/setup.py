@@ -1766,10 +1766,19 @@ def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> b
     return setup_rtxvsr(cfg, accept_license)
 
 
+def host_ram_gib() -> Optional[float]:
+    try:
+        import psutil
+        return psutil.virtual_memory().total / 2**30
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def prefetch_llm(cfg: Settings) -> bool:
     """同梱 LLM(llama-server と GGUF と、画像・音声を読む投影ファイル)を、管理役と同じ関数で先に取得する。"""
     from studio import llm
-    say("\n>>> 同梱 LLM(llama.cpp + Gemma 4 E4B、約 5GB + 画像・音声を読む投影ファイル 約 0.56GB)")
+    m = llm.model_of(cfg)
+    say(f"\n>>> 同梱 LLM(llama.cpp + {m['label']}、{m['size']} + 画像・音声を読む投影ファイル {m['mmproj_size']})")
     try:
         gpu = llm.use_gpu(llm.parse_gpu_setting(cfg.llm["gpu"]))
         exe = llm.find_binary(cfg, gpu)
@@ -1847,6 +1856,9 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--agent", action="store_true", help="制作エージェント(YUZU Creator Agent、約 80MB。画面右上の「エージェント」)も入れる。"
                                                        "オプション無しでも、エンジンを入れるときに聞く")
     p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
+    p.add_argument("--llm-model", default="", choices=["", "e4b", "26b-a4b"],
+                   help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け。賢く、エージェントに向く)。"
+                        "studio.local.toml の [llm] model に書いて取得する")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
     return p.parse_args(argv)
@@ -1940,6 +1952,19 @@ def _main(argv: list = None) -> int:
         say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(約 80MB、CPU だけ。画面右上の「エージェント」で開く)。")
         if ask_yes("  制作エージェントも入れますか?", default=True):
             ups.append("agent")
+    # 大きい LLM(26B A4B)は RAM 32GB 以上の PC だけに勧める(エキスパートを RAM に置く。小さい PC は E4B のまま = 今までどおり)
+    want_llm_model = args.llm_model
+    if not want_llm_model and "agent" in ups and not args.only.strip() and str(cfg.llm.get("model") or "e4b") == "e4b":
+        ram = host_ram_gib()
+        if ram is not None and ram >= 30:
+            say(f"この PC は RAM {ram:.0f}GB なので、エージェント向けの大きい LLM(Gemma 4 26B A4B、約 12.5GB。思考つきでツール呼び出しが正確)も使えます。")
+            if ask_yes("  大きい LLM を使いますか?(n なら今までの Gemma 4 E4B のまま)", default=True):
+                want_llm_model = "26b-a4b"
+    if want_llm_model:
+        if write_local_value(Path(cfg.root) / "studio.local.toml", "[llm]", "model", toml_string(want_llm_model)):
+            say(f"  [llm] model = \"{want_llm_model}\" を studio.local.toml に書きました")
+            cfg = load_settings(Path(cfg.root))
+        want_llm = True
     say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + (['llm'] if want_llm else []) + [TOOL_LABELS[m] for m in ups])}"
         + ("   [環境だけ。モデルは取得しません]" if not models else ""))
 

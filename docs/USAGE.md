@@ -483,7 +483,7 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 - 入れ方: setup の最後に「制作エージェントも入れますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
   `components/agent/` に本体(固定の版)と Python の環境(約 80MB、CPU だけ、ビルド不要)が入り、`components/agent/config.toml` を setup が書く。
 - 使い方: 管理役を起動すると、エージェントも一緒に起動する(エンジンの欄に「YUZU Creator Agent」)。画面右上の **エージェント** で新しいタブ(http://127.0.0.1:8710)が開く。
-- LLM: 既定では管理役の同梱 LLM(`[llm]`、Gemma 4 E4B)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。
+- LLM: 既定では管理役の同梱 LLM(`[llm]`)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。RAM 32GB 以上の PC では、setup が勧める **Gemma 4 26B A4B**(`[llm] model = "26b-a4b"`)にすると、思考つきでツール呼び出しが正確になる。それ以外は Gemma 4 E4B のまま。
   自分の LLM(別の llama-server、外部の OpenAI 互換 API)を使うなら、`components/agent/config.toml` の `[llm]` を `provider = "openai"` にして接続先を書く(setup を再実行しても上書きしない)。
   品質確認には画像入力の効くモデルが要る。手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になった(エージェントのリポジトリの docs)。
 - 会話とプレビューは `outputs/agent/` に残る。ポートは `[components.agent] port`(既定 8710)。
@@ -1122,6 +1122,7 @@ subtitle_font = "Meiryo"
 | `[gpu]` の `free_cpu_engines` | GPU の仕事の前に、待機中の読み上げと同梱 LLM を止めて RAM を空けるか。`auto`(搭載 RAM 32GiB 未満のときだけ)/ `always` / `never` |
 | `[gpu]` の `stop_on_switch` | エンジンを切り替えるとき、降ろしたエンジンも止めて RAM を返すか。`auto`(搭載 RAM 32GiB 未満のときだけ)/ `always` / `never` |
 | `[llm]` の `port` | 同梱 LLM のポート(既定 8701) |
+| `[llm]` の `model` | 同梱 LLM のモデル。`"e4b"`(既定。Gemma 4 E4B、約 4.4GB、どの PC でも)/ `"26b-a4b"`(Gemma 4 26B A4B、約 11.3GB + 投影 1.2GB。**RAM 32GB 以上の PC 向け**: エキスパートを RAM に置き、空き VRAM に応じて 12GB 以上なら全部 GPU、8GB 級・6GB 級・4GB 級は VRAM にキャッシュ、収まらなければ CPU 専用。思考つきでツール呼び出しが正確になるので、制作エージェントに向く。setup は RAM 32GB 以上でエージェントを入れるときに聞く。`setup --llm-model 26b-a4b` でも)。RAM が小さい PC では E4B のまま(今までどおり) |
 | `[llm]` の `gpu` | `auto`(空きに入る分だけ GPU)/ `off`(CPU のみ)/ `all` / 層数 |
 | `[llm]` の `gguf` / `llama_server` / `mmproj` / `tools_dir` | LLM のファイルを自分で指すとき / 取得先のフォルダ |
 | `[mv]` の `tools_python` | MV・ショート動画の音声処理の Python(空なら `components/mvtools/.venv`) |

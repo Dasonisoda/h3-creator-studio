@@ -7,6 +7,7 @@ import io
 import json
 import tarfile
 import tempfile
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -89,6 +90,39 @@ class SettingsTest(unittest.TestCase):
         plain = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, False, "auto", cpu_only=True)
         self.assertNotIn("-ngl", plain)                                                # CPU 版には、もともと GPU の指定が無い
 
+
+    def test_models_and_moe_tiers(self):
+        self.assertEqual(list(llm_mod.MODELS), ["e4b", "26b-a4b"])
+        self.assertEqual(llm_mod.MODELS["e4b"]["file"], llm_mod.MODEL_FILE)
+        cfg = types.SimpleNamespace(llm={"model": "26b-a4b"})
+        self.assertEqual(llm_mod.model_of(cfg)["key"], "26b-a4b")
+        self.assertEqual(llm_mod.model_of(types.SimpleNamespace(llm={}))["key"], "e4b")       # 既定は今までどおり E4B
+        with self.assertRaises(llm_mod.LlmError):
+            llm_mod.model_of(types.SimpleNamespace(llm={"model": "70b"}))
+        self.assertEqual(llm_mod.moe_args(None), [])                                            # 空きが分からなければ全部 GPU
+        self.assertEqual(llm_mod.moe_args(20000), [])
+        self.assertEqual(llm_mod.moe_args(9000), ["-cmoe", "--moe-cache-mib", "3900"])
+        self.assertEqual(llm_mod.moe_args(7500), ["-cmoe", "--moe-cache-mib", "2600"])
+        self.assertEqual(llm_mod.moe_args(5000, mmproj=True), ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmproj-offload"])
+        self.assertEqual(llm_mod.moe_args(4000), ["-cmoe"])
+        self.assertIsNone(llm_mod.moe_args(2000))                                               # 収まらない → CPU 専用
+        self.assertEqual(llm_mod.moe_tier_label(9000), llm_mod.MOE_TIERS[1][2])
+
+    def test_build_command_moe_model(self):
+        m = llm_mod.MODELS["26b-a4b"]
+        cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=9000)
+        self.assertEqual(cmd[cmd.index("--reasoning"):cmd.index("--reasoning") + 4], ["--reasoning", "on", "--reasoning-format", "auto"])
+        self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "3900"])
+        self.assertNotIn("--fit-target", cmd)
+        full = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=90000)
+        self.assertEqual(full[full.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off"])
+        tiny = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=1000)
+        self.assertEqual(tiny[tiny.index("-ngl"):], ["-ngl", "0", "--fit", "off"])                  # 収まらない: CPU 専用と同じ
+        cpu = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", cpu_only=True, model=m, free_mib=9000)
+        self.assertEqual(cpu[cpu.index("-ngl"):], ["-ngl", "0", "--fit", "off"])                    # 生成中は今までどおり CPU 専用
+        e4b = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=llm_mod.MODELS["e4b"], free_mib=9000)
+        self.assertEqual(e4b[e4b.index("--fit"):], ["--fit", "on", "--fit-target", "1536"])          # E4B は今までどおり
+        self.assertEqual(e4b[e4b.index("--reasoning") + 1], "off")
 
     def test_build_command_mmproj(self):
         proj = Path("/m/mmproj.gguf")

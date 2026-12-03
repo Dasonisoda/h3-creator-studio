@@ -41,6 +41,25 @@ TAG = "b12475"             # Gemma 4 E4B Q4_0 で動作確認した llama.cpp �
 CUDA_WIN, CUDA_LINUX = "12.4", "12.8"
 MODEL_REPO, MODEL_FILE, MODEL_SIZE_HINT = "ggml-org/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_0.gguf", "約 4.4GB"
 MMPROJ_FILE, MMPROJ_SIZE_HINT = "mmproj-gemma-4-E4B-it-Q8_0.gguf", "約 0.56GB"       # 画像・音声を読む投影ファイル(同じリポジトリ)
+# 選べるモデル([llm] model)。既定の E4B は今までどおり。26B A4B(MoE、活性 4B)は RAM の大きい PC 向け: エキスパートを CPU 側(RAM 約 11GB)に置き、
+# よく使うものだけ VRAM にキャッシュする(MOE_TIERS)。VRAM 8GB 級で 78〜89 t/s、12GB 以上なら全部 GPU で 107〜132 t/s(RTX A4000、2026-12-02 の実測。
+# yuzu-creator-agent の docs/llm-validation-20261202.md)。思考(reasoning)を ON にする: ツール呼び出しの精度が上がる(Gemma 4 の公式の勧め)
+MODELS = {
+    "e4b": {"label": "Gemma 4 E4B", "repo": MODEL_REPO, "file": MODEL_FILE, "size": MODEL_SIZE_HINT,
+            "mmproj": MMPROJ_FILE, "mmproj_size": MMPROJ_SIZE_HINT, "moe": False, "min_ram_gib": 0, "reasoning": False},
+    "26b-a4b": {"label": "Gemma 4 26B A4B", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "file": "gemma-4-26B-A4B-it-UD-IQ3_S.gguf", "size": "約 11.3GB",
+                "mmproj": "mmproj-F16.gguf", "mmproj_size": "約 1.2GB", "moe": True, "min_ram_gib": 28, "reasoning": True},
+}
+MOE_MIN_RAM_HINT = "RAM 32GB 以上"
+# MoE のモデルの載せ方: (必要な空き VRAM MiB, llama-server の追加の引数, 説明)。上から順に、空きが収まる最初のもの。どれにも収まらなければ CPU 専用。
+# 数値は実測(gemma-4-26b-a4b-low-vram-guide: 4GB 級 3.7GB / 6GB 級 6.1GB / 8GB 級 7.8GB / 全部 GPU 12.4GB)に、KV と計算用の余白を足したもの
+MOE_TIERS = (
+    (13500, [], "全部 GPU"),
+    (8800, ["-cmoe", "--moe-cache-mib", "3900"], "エキスパートは CPU、VRAM に 3.9GB をキャッシュ"),
+    (7000, ["-cmoe", "--moe-cache-mib", "2600"], "エキスパートは CPU、VRAM に 2.6GB をキャッシュ"),
+    (4600, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"], "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0"),
+    (3900, ["-cmoe"], "エキスパートは CPU(キャッシュなし)"),
+)
 IMAGE_MAX_SIDE = 1024      # LLM に渡す画像は、長辺をこれまでに縮める
 FIT_TARGET_MIB = 1536      # --fit が GPU に残す余白(MiB)
 N_CTX = 16384             # 画像 edit のプロンプト強化(H3-Image のガイド本文 + 参照画像)が 1 万トークンを超えるので、8192 では足りなかった
@@ -231,17 +250,47 @@ def tools_dir_of(cfg: Settings) -> Path:
     return p if p.is_absolute() else cfg.root / p
 
 
+def model_of(cfg: Settings) -> dict:
+    """[llm] model で選んだモデル(MODELS の 1 つ + "key")。知らない名前は LlmError。"""
+    key = str(cfg.llm.get("model") or "e4b").strip().lower()
+    if key not in MODELS:
+        raise LlmError(f"[llm] model = {key!r} は知らないモデルです(選べるのは {', '.join(MODELS)})")
+    return {**MODELS[key], "key": key}
+
+
+def moe_args(free_mib: Optional[int], mmproj: bool = False) -> Optional[list]:
+    """MoE のモデル(26B A4B)を GPU で動かすときの追加の引数(MOE_TIERS)。空き VRAM が分からなければ全部 GPU。どの級にも収まらなければ None(CPU 専用)。
+    小さい級で投影ファイルを付けるときは、投影を CPU に置く(1.2GB を VRAM から外す)。"""
+    if free_mib is None:
+        return list(MOE_TIERS[0][1])
+    for need, args, _ in MOE_TIERS:
+        if free_mib >= need:
+            out = list(args)
+            if mmproj and need <= 4600:
+                out += ["--no-mmproj-offload"]
+            return out
+    return None
+
+
+def moe_tier_label(free_mib: Optional[int]) -> str:
+    if free_mib is None:
+        return MOE_TIERS[0][2]
+    return next((label for need, _, label in MOE_TIERS if free_mib >= need), "CPU 専用")
+
+
 def find_gguf(cfg: Settings) -> Optional[Path]:
-    """[llm] gguf → tools_dir → 他のエンジンがすでに持っているコピー(ACE の easy-music、h3 の models/llm)の順。無ければ None。"""
+    """[llm] gguf → tools_dir → (E4B だけ)他のエンジンがすでに持っているコピー(ACE の easy-music、h3 の models/llm)の順。無ければ None。"""
     override = str(cfg.llm["gguf"]).strip()
     if override:
         p = Path(override).expanduser()
         if not p.is_file():
             raise LlmError(f"[llm] gguf のファイルがありません: {p}")
         return p
-    for p in (tools_dir_of(cfg) / MODEL_FILE,
-              cfg.component_dir("ace") / "easy-music" / "models" / MODEL_FILE,
-              cfg.component_dir("h3") / "models" / "llm" / MODEL_FILE):
+    model = model_of(cfg)
+    places = [tools_dir_of(cfg) / model["file"]]
+    if model["key"] == "e4b":
+        places += [cfg.component_dir("ace") / "easy-music" / "models" / MODEL_FILE, cfg.component_dir("h3") / "models" / "llm" / MODEL_FILE]
+    for p in places:
         if p.is_file():
             return p
     return None
@@ -261,13 +310,14 @@ def find_mmproj(cfg: Settings, gguf: Optional[Path] = None) -> Optional[Path]:
             gguf = find_gguf(cfg)
         except LlmError:
             gguf = None
+    name = model_of(cfg)["mmproj"]
     for d in ((gguf.parent,) if gguf else ()) + (tools_dir_of(cfg),):
-        if (d / MMPROJ_FILE).is_file():
-            return d / MMPROJ_FILE
+        if (d / name).is_file():
+            return d / name
     return None
 
 
-def _download(cfg: Settings, filename: str, hint: str, setting: str, progress: Optional[Progress] = None) -> Path:
+def _download(cfg: Settings, filename: str, hint: str, setting: str, progress: Optional[Progress] = None, repo: str = MODEL_REPO) -> Path:
     try:
         from huggingface_hub import hf_hub_download
     except ImportError:
@@ -275,17 +325,27 @@ def _download(cfg: Settings, filename: str, hint: str, setting: str, progress: O
                        f"studio.local.toml の [llm] {setting} にファイルのパスを書いてください")
     dest = tools_dir_of(cfg)
     dest.mkdir(parents=True, exist_ok=True)
-    log.info("モデルを取得しています: %s/%s(%s)", MODEL_REPO, filename, hint)
+    log.info("モデルを取得しています: %s/%s(%s)", repo, filename, hint)
     extra = {"tqdm_class": hf_progress_class(progress)} if progress is not None else {}
-    return Path(hf_hub_download(repo_id=MODEL_REPO, filename=filename, local_dir=str(dest), **extra))
+    return Path(hf_hub_download(repo_id=repo, filename=filename, local_dir=str(dest), **extra))
 
 
 def download_model(cfg: Settings, progress: Optional[Progress] = None) -> Path:
-    return _download(cfg, MODEL_FILE, MODEL_SIZE_HINT, "gguf", progress)
+    m = model_of(cfg)
+    return _download(cfg, m["file"], m["size"], "gguf", progress, m["repo"])
 
 
 def download_mmproj(cfg: Settings, progress: Optional[Progress] = None) -> Path:
-    return _download(cfg, MMPROJ_FILE, MMPROJ_SIZE_HINT, "mmproj", progress)
+    m = model_of(cfg)
+    return _download(cfg, m["mmproj"], m["mmproj_size"], "mmproj", progress, m["repo"])
+
+
+def host_ram_gib() -> Optional[float]:
+    try:
+        import psutil
+        return psutil.virtual_memory().total / 2**30
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def shrink_image(data: bytes, mime: str, max_side: int = IMAGE_MAX_SIDE) -> tuple:
@@ -313,15 +373,26 @@ def shrink_image(data: bytes, mime: str, max_side: int = IMAGE_MAX_SIDE) -> tupl
         return data, mime
 
 
-def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: bool = False, mmproj: Optional[Path] = None) -> list:
+def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: bool = False, mmproj: Optional[Path] = None,
+                  model: Optional[dict] = None, free_mib: Optional[int] = None) -> list:
     """cpu_only: CUDA 版の llama-server を、GPU に 1 層も載せずに起動する(環境変数 CPU_ONLY_ENV と組み合わせる)。
-    mmproj: 画像・音声を読む投影ファイル(あれば付ける。CPU 専用でも付ける)。"""
+    mmproj: 画像・音声を読む投影ファイル(あれば付ける。CPU 専用でも付ける)。
+    model: MODELS の 1 つ(無ければ E4B)。MoE のモデルは --fit でなく MOE_TIERS で載せ方を決める(free_mib = 空き VRAM)。思考は model["reasoning"]。"""
+    model = model or MODELS["e4b"]
     cmd = [str(exe), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(port), "-c", str(N_CTX),
-           "-t", str(max(4, (os.cpu_count() or 8) // 2)), "--reasoning", "off"]
+           "-t", str(max(4, (os.cpu_count() or 8) // 2)), "--reasoning", "on" if model.get("reasoning") else "off"]
+    if model.get("reasoning"):
+        cmd += ["--reasoning-format", "auto"]       # 思考は reasoning_content に分け、content には答えだけ
     if mmproj:
         cmd += ["--mmproj", str(mmproj)]
     if gpu and cpu_only:
         cmd += ["-ngl", "0", "--fit", "off"]
+    elif gpu and model.get("moe"):
+        extra = moe_args(free_mib, mmproj is not None)
+        if extra is None:                            # どの級にも収まらない: CPU 専用と同じ(VRAM を使わない)
+            cmd += ["-ngl", "0", "--fit", "off"]
+        else:
+            cmd += ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off"] + extra
     elif gpu:
         if mode == "auto":     # 空き VRAM に入る層数だけ GPU へ(他のエンジンが載っていても共存できる)
             cmd += ["--fit", "on", "--fit-target", str(FIT_TARGET_MIB)]
@@ -442,6 +513,11 @@ class Llm:
     async def _start(self) -> None:
         gpu = await asyncio.to_thread(use_gpu, self.mode)
         cpu_only = gpu and bool(self.busy())       # GPU の仕事が走っている(待っている)間は、GPU を隠して CPU だけで動かす
+        model = model_of(self.cfg)
+        ram = host_ram_gib()
+        if model["min_ram_gib"] and ram is not None and ram < model["min_ram_gib"]:
+            raise LlmError(f"[llm] model = {model['key']}({model['label']})は {MOE_MIN_RAM_HINT} の PC 向けです(この PC は {ram:.0f}GB)。"
+                           "studio.local.toml の [llm] model を \"e4b\" に戻してください")
         offline = storage.offline_message("llm", self.cfg)
         if offline and (find_binary(self.cfg, gpu) is None or find_gguf(self.cfg) is None):
             # 外付けに置いていて外れている: 取得し直さない(つながっていない場所に取りに行くと、内蔵の空きを使ってしまう)
@@ -466,8 +542,10 @@ class Llm:
         except LlmError as e:
             log.warning("%s(画像・音声は読めません。テキストの chat は動きます)", e.message)
             mmproj = None
-        log.info("LLM: %s / %s%s / GPU 設定 %s%s / 空き VRAM %s MiB", exe, gguf.name, f" + {mmproj.name}" if mmproj else "", self.mode,
-                 "(GPU の仕事の間は CPU 専用)" if cpu_only else "", await asyncio.to_thread(smi_mib, "free"))
+        free = await asyncio.to_thread(smi_mib, "free")
+        log.info("LLM: %s / %s%s / GPU 設定 %s%s / 空き VRAM %s MiB%s", exe, gguf.name, f" + {mmproj.name}" if mmproj else "", self.mode,
+                 "(GPU の仕事の間は CPU 専用)" if cpu_only else "", free,
+                 f" / {model['label']}: {moe_tier_label(free)}" if model["moe"] and gpu and not cpu_only else "")
         try:
             await self._spawn(exe, gguf, gpu, cpu_only, mmproj)
         except LlmError as e:
@@ -480,7 +558,9 @@ class Llm:
 
     async def _spawn(self, exe: Path, gguf: Path, gpu: bool, cpu_only: bool, mmproj: Optional[Path]) -> None:
         """llama-server の子プロセスを起動し、応答するまで待つ。途中で終了したら LlmError(exited = True)。"""
-        spec = LlmSpec(dir=exe.parent, port=self.port, cmd=build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj),
+        free = await asyncio.to_thread(smi_mib, "free") if gpu and not cpu_only else None
+        spec = LlmSpec(dir=exe.parent, port=self.port,
+                       cmd=build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model_of(self.cfg), free),
                        env_add=dict(CPU_ONLY_ENV) if cpu_only else {})
         self._proc, self._gpu, self._cpu_only = procman.start(spec), gpu and not cpu_only, cpu_only    # Linux の PDEATHSIG のため、イベントループのスレッドから起動する
         self._with_projector = mmproj is not None
@@ -641,7 +721,13 @@ class Llm:
             mmproj = find_mmproj(self.cfg, gguf)
         except LlmError:
             mmproj = None
+        try:
+            model = model_of(self.cfg)
+        except LlmError as e:
+            model = {"key": str(self.cfg.llm.get("model")), "label": "?"}
+            self._error = self._error or e.message
         return {"running": running, "starting": self._starting, "external": self._external,
+                "model": model["key"], "model_label": model["label"],
                 "gpu": self._gpu if running else use_gpu(self.mode), "cpu_only": self._cpu_only if running else False,
                 "gpu_setting": str(self.mode),
                 "free_vram_mib": smi_mib("free"), "starts": self.starts, "port": self.port,

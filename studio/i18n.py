@@ -183,6 +183,10 @@ EN = {
     "参照人物画像に顔が検出できません(アニメ調や後ろ姿では検出できないことがあります)。人物の画像で間違いなければ、確認のうえ face_check を外してもう一度":
         "No face was detected in the reference person image (anime styles and back views may not be detected). If it really is the person, confirm and retry with face_check off",
     "その画像は見つかりません": "That image was not found",
+    "[llm] model = {} は知らないモデルです(選べるのは {})": "[llm] model = {0} is not a known model (choose from {1})",
+    "[llm] model = {}({})は {} の PC 向けです(この PC は {}GB)。studio.local.toml の [llm] model を \"e4b\" に戻してください":
+        "[llm] model = {0} ({1}) is meant for PCs with {2} (this PC has {3}GB). Set [llm] model back to \"e4b\" in studio.local.toml",
+    "RAM 32GB 以上": "32GB of RAM or more",
     "画像・動画・音声のファイルだけ取り込めます: {}": "Only image, video and audio files can be imported: {0}",
     "{} を読み込めません: {}": "Cannot read {0}: {1}",
 

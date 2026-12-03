@@ -484,7 +484,7 @@ through an approval card.
 - Install: setup asks "Install the production agent too?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question.
   It puts the agent (pinned version) and its Python environment (about 80MB, CPU only, no build) in `components/agent/` and writes `components/agent/config.toml`.
 - Use: the agent starts together with the supervisor ("YUZU Creator Agent" in the engine panel); the **Agent** button at the top right opens it in a new tab (http://127.0.0.1:8710).
-- LLM: by default it shares the supervisor's bundled LLM (`[llm]`, Gemma 4 E4B) via `provider = "studio"` — the supervisor starts the LLM whenever the agent needs it.
+- LLM: by default it shares the supervisor's bundled LLM (`[llm]`) via `provider = "studio"` — the supervisor starts the LLM whenever the agent needs it. On PCs with 32GB+ RAM, setup offers **Gemma 4 26B A4B** (`[llm] model = "26b-a4b"`, ~12.5GB), whose thinking mode makes tool calls reliable; experts live in RAM and the VRAM tier (all-GPU above 12GB, cached experts at 8 / 6 / 4GB, CPU-only otherwise) is chosen from the free VRAM. Smaller PCs keep Gemma 4 E4B.
   To use your own LLM (another llama-server, or an external OpenAI-compatible API), set `provider = "openai"` and the endpoint in `components/agent/config.toml` (setup does not overwrite it).
   The review needs a model that accepts image input; Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) was validated (see the agent repository's docs).
 - Conversations and previews live in `outputs/agent/`. Port: `[components.agent] port` (default 8710).
@@ -1127,6 +1127,7 @@ Deleting files directly makes them go out of sync with the gallery. Use the on-s
 | `free_cpu_engines` in `[gpu]` | Whether to stop idle text-to-speech and the bundled LLM before a GPU job to free RAM. `auto` (only on PCs with under 32GiB of RAM) / `always` / `never` |
 | `stop_on_switch` in `[gpu]` | Whether to also stop the engine taken off the GPU when switching engines, to give its RAM back. `auto` (only on PCs with under 32GiB of RAM) / `always` / `never` |
 | `port` in `[llm]` | Port of the bundled LLM (default 8701) |
+| `model` in `[llm]` | Bundled LLM model: `"e4b"` (default, Gemma 4 E4B, ~4.4GB, any PC) or `"26b-a4b"` (Gemma 4 26B A4B, ~11.3GB + 1.2GB projector; **for PCs with 32GB+ RAM** — experts live in RAM, and the VRAM tier is chosen from the free VRAM: all-GPU above 12GB, cached experts at 8 / 6 / 4GB, CPU-only otherwise; thinking mode makes tool calls reliable, so it suits the production agent. Setup offers it when installing the agent on a 32GB+ PC; also `setup --llm-model 26b-a4b`). Smaller PCs keep E4B as before |
 | `gpu` in `[llm]` | `auto` (as much on the GPU as fits in free VRAM) / `off` (CPU only) / `all` / number of layers |
 | `gguf` / `llama_server` / `mmproj` / `tools_dir` in `[llm]` | To point to the LLM files yourself / the download folder |
 | `tools_python` in `[mv]` | Python for music video and short video audio processing (empty means `components/mvtools/.venv`) |
