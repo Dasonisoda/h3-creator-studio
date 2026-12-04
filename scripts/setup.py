@@ -89,7 +89,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "c120015bb5261d4f9aba415779a35614524fe608"
+AGENT_COMMIT = "f5a8ce60a9c8333f220bdbefdf01c01f4be8d9b6"
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
@@ -1919,7 +1919,7 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
     p.add_argument("--llm-model", default="", choices=["", "e4b", "12b", "26b-a4b"],
                    help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 12b(Gemma 4 12B、約 7.4GB。VRAM 8GB 級以上かつ RAM 24GB 以上向け)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け)。"
-                        "書かなければ、エージェントを入れるときに RAM と VRAM から勧める。"
+                        "制作エージェントの基準は 26b-a4b(12b と e4b は RAM が足りない PC の縮退)。書かなければ、エージェントを入れるときに RAM と VRAM から勧める。"
                         "studio.local.toml の [llm] model に書いて取得する")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
@@ -2026,7 +2026,9 @@ def _main(argv: list = None) -> int:
     if not want_llm_model and "agent" in ups and not args.only.strip() and not local_llm_model_written(Path(cfg.root)):
         ram, gpu = host_ram_gib(), gpu_info()
         key, reason = recommend_llm_model(ram, gpu[1] if gpu else None)
-        if key != "e4b":
+        if key == "e4b":
+            say(f"この PC は {reason} なので、エージェントは Gemma 4 E4B で縮退して動きます(基準は 26B A4B = RAM 30GB 以上。縮退では画像の判定は参考扱い、確認の記録は粗い)。")
+        else:
             say(f"この PC は {reason} なので、エージェント向けの LLM に {LLM_CHOICES[key]} を勧めます(思考つきでツール呼び出しが正確)。")
             say(f"  ※ 選ぶと、この setup の中で追加のダウンロード {LLM_DOWNLOAD[key]} があります(E4B のままなら追加の取得はありません)。"
                 + ("" if models else " --no-models なので今回は取得せず、次の setup で取得します。"))
