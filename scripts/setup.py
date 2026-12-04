@@ -89,7 +89,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "f5a8ce60a9c8333f220bdbefdf01c01f4be8d9b6"
+AGENT_COMMIT = "702874a642c8666f77c30bdf630d7420a9b4b230"
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"

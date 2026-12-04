@@ -79,7 +79,7 @@ class SettingsTest(unittest.TestCase):
         auto = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto")
         self.assertEqual(auto[auto.index("--fit"):], ["--fit", "on", "--fit-target", "1536"])
         self.assertEqual(auto[auto.index("--reasoning") + 1], "off")
-        self.assertEqual(auto[auto.index("-c") + 1], "16384")
+        self.assertEqual(auto[auto.index("-c") + 1], "32768")
         layers = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, 20)
         self.assertEqual(layers[layers.index("-ngl"):], ["-ngl", "20", "--fit", "off"])
         self.assertNotIn("--fit", llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, False, "auto"))
@@ -356,9 +356,9 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m/gemma-26b.gguf"), 8701, True, "auto", model=llm_mod.MODELS["26b-a4b"],
                                     free_mib=9000, slot_dir=Path("/s"))
         self.assertEqual(cmd[cmd.index("--slot-save-path") + 1], "/s")
-        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), cmd), "gemma-26b-c16384-f16.bin")
+        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), cmd), "gemma-26b-c32768-f16.bin")
         q8 = llm_mod.build_command(Path("/x/llama-server"), Path("/m/gemma-26b.gguf"), 8701, True, "auto", model=llm_mod.MODELS["26b-a4b"], free_mib=5000)
-        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), q8), "gemma-26b-c16384-q8_0.bin")     # KV の型が違う級とは混ぜない
+        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), q8), "gemma-26b-c32768-q8_0.bin")     # KV の型が違う級とは混ぜない
         self.assertNotIn("--slot-save-path", q8)
 
     async def test_kv_cache_is_saved_before_stop_and_restored_after_start(self):

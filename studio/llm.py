@@ -75,7 +75,8 @@ MOE_TIERS = (
 MMPROJ_ON_GPU_MIN_MIB = 7000   # これより小さい級では、投影ファイル(1.2GB)を CPU に置く
 IMAGE_MAX_SIDE = 1024      # LLM に渡す画像は、長辺をこれまでに縮める
 FIT_TARGET_MIB = 1536      # --fit が GPU に残す余白(MiB)
-N_CTX = 16384             # 画像 edit のプロンプト強化(H3-Image のガイド本文 + 参照画像)が 1 万トークンを超えるので、8192 では足りなかった
+N_CTX = 32768             # 画像 edit のプロンプト強化が 1 万トークンを超えるので 8192 では足りず、制作エージェント(26B は固定部分だけで約 1 万)には 16384 でも狭かった。
+                          # Gemma 4 は大半の層が窓つきの注意なので、16k → 32k の VRAM は E4B +0.27GB、26B A4B +0.34GB(2026-12-04、docs/llm-26b-tiers-20261204.md)
 HEALTH_TIMEOUT_S = 300     # 初回はモデルの読み込みに時間がかかる
 REQUEST_TIMEOUT_S = 600    # CPU に溢れた分の推論は遅い
 SESSION_WAIT_S = 300       # release_before_gpu が、使用中の chat の終わりを待つ最長
