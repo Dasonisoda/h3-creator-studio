@@ -74,7 +74,8 @@ NOT_EXECUTED_NUDGE = ("本文に書くだけでは実行されません。いま
                       "判定なら record_scene_check を 1〜2 シーンずつ)。")
 
 
-NARRATED_ACTION = re.compile(r"(生成|作成|制作|再生成|やり直|解析|実行|保存|登録|確認|探|取得)(し|を|しを)?(開始|始め|行い|実行)?(します|いたします|しましょう)")
+NARRATED_ACTION = re.compile(r"(生成|作成|制作|再生成|やり直|解析|実行|保存|登録|確認|探|取得)(し|を|しを|の)?(開始|始め|行い|実行|進め)?(します|いたします|しましょう|ます)")
+# 2026-12-05: ラップトップで「これらの確認を行います。」と書いて待機中になった(「行います」は「行い+します」ではないので漏れていた)
 # 2026-12-04: E4B が「ジョブの状態を確認します」と書いて何も呼ばずに終わるのを 3 ターン続けた(studio_status を呼んだ回もある)ので、確認・探す・取得も宣言とみなす
 
 
@@ -781,7 +782,10 @@ class Agent:
         if not recovery and (mode == 'off' or (mode == 'auto' and watch['type'] == 'job' and self.weak_eye())):
             why = ('自動確認は「しない」の設定です' if mode == 'off'
                    else '単発の画像・動画は、LLM が小さい(画像の判定は参考)ので自動では確認していません')
-            self.store.event(watch['chat'], 'notice', {'text': f'{watch["id"]} が完了しました。{why}。確認するなら「この画像を確認して」と頼んでください。'})
+            # 素材 ID を併記する(2026-12-05: ラップトップの E4B が、案内文に出るジョブ ID を素材 ID として create_music_video に渡した)
+            ids = [o.get('id') for obj in result['objects'] if isinstance(obj, dict) for o in obj.get('outputs', []) if isinstance(o, dict) and o.get('id')]
+            tail = f' 素材 ID: {", ".join(ids)}' if ids else ''
+            self.store.event(watch['chat'], 'notice', {'text': f'{watch["id"]} が完了しました。{why}。確認するなら「この画像を確認して」と頼んでください。{tail}'})
             return
         fingerprint = hashlib.sha256((watch['chat'] + watch['type'] + watch['id'] + result['text']).encode()).hexdigest()
         data = {'type':watch['type'], 'id':watch['id'], 'kind':watch['kind'], 'text':result['text'], 'assets':images,'recovery':recovery}

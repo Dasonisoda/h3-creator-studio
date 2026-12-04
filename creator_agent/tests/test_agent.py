@@ -341,6 +341,9 @@ def test_mentions_tool_detects_tool_names_in_prose():
     assert mentions_tool("シーン 4 をやり直します。", schemas)
     assert mentions_tool("まず、ジョブ ffc8c7fa6643 の現在の実行ステータスを確認します。", schemas)
     assert not mentions_tool("完成したらギャラリーで確認してください。", schemas)
+    assert mentions_tool("素材を確認しました。これらの確認を行います。", schemas)
+    assert mentions_tool("次に動画の生成を進めます。", schemas)
+    assert not mentions_tool("確認が済んだら教えてください。", schemas)
 
 
 async def test_auto_mode_runs_without_approval_and_leaves_a_notice(config):
