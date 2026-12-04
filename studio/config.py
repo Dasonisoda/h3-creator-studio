@@ -34,7 +34,8 @@ def _read_toml(path: Path) -> dict:
 
 
 LLM_DEFAULTS = {"port": 8701, "gpu": "auto", "gguf": "", "mmproj": "", "llama_server": "", "tools_dir": "components/llm",
-                "model": "e4b", "reasoning": "auto"}      # model = "e4b"(既定)/ "12b" / "26b-a4b"(studio/llm.py の MODELS)。reasoning = auto(モデルの既定)/ on / off
+                "model": "e4b", "reasoning": "auto",      # model = "e4b"(既定)/ "12b" / "26b-a4b"(studio/llm.py の MODELS)。reasoning = auto(モデルの既定)/ on / off
+                "keep_gpu": "auto"}       # 生成中も LLM を GPU に置いたままにするか。auto = 総 VRAM 64GB 以上の PC だけ / on / off
 # 編集タブの書き出しの AI 拡大(studio/upscale.py)。tools_dir = 道具(Real-ESRGAN・RTX VSR の venv)の置き場所、max_edge = 拡大後の長辺の上限(px)
 UPSCALE_DEFAULTS = {"tools_dir": "components/upscale", "max_edge": 3840, "rtxvsr_quality": "ULTRA"}
 FACECHECK_DEFAULTS = {"tools_dir": "components/facecheck", "python": ""}     # 顔照合(studio/facecheck.py)。python は計算役の Python の上書き(絶対パス)

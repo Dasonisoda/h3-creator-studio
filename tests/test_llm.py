@@ -23,7 +23,7 @@ from studio.llm import Llm, LlmError, parse_gpu_setting
 
 
 def make_cfg(root: Path, **llm) -> Settings:
-    return Settings({"llm": {"tools_dir": str(root / "tools"), **llm},
+    return Settings({"llm": {"tools_dir": str(root / "tools"), "keep_gpu": "off", **llm},       # 既定は今までどおり(この PC の VRAM に左右されない)
                      "components": {"ace": {"dir": str(root / "ace")}, "h3": {"dir": str(root / "h3")}}}, root)
 
 
@@ -321,6 +321,29 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
             llm._proc, llm._gpu = fake_proc(), False                # CPU だけの子は VRAM を持たないので止めない
             self.assertFalse(await llm.release_before_gpu())
             stop.assert_not_called()
+
+    def test_keeps_gpu_decision(self):
+        cfg = make_cfg(self.root, keep_gpu="auto")
+        self.assertTrue(llm_mod.keeps_gpu(cfg, 97887))              # 96GB 級: 生成中も GPU に置いたまま
+        self.assertFalse(llm_mod.keeps_gpu(cfg, 24576))             # 24GB 級: 今までどおり CPU に逃がす
+        self.assertFalse(llm_mod.keeps_gpu(cfg, 0))                 # VRAM が分からない
+        self.assertTrue(llm_mod.keeps_gpu(make_cfg(self.root, keep_gpu="on"), 8192))
+        self.assertFalse(llm_mod.keeps_gpu(make_cfg(self.root, keep_gpu="off"), 97887))
+
+    async def test_large_vram_keeps_the_gpu_child_during_generation(self):
+        """VRAM に余裕がある PC: release_before_gpu は止めない。CPU 専用で動いていた子も、生成中でも GPU 版に戻してよい。"""
+        llm = Llm(make_cfg(self.root, keep_gpu="on"), transport=chat_transport([]), poll_s=0.01, settle_s=0, busy=lambda: True)
+        with mock.patch.object(llm_mod.procman, "stop") as stop, mock.patch.object(llm_mod.procman, "is_alive", return_value=True), \
+                mock.patch.object(llm_mod, "use_gpu", return_value=True):
+            llm._proc, llm._gpu = fake_proc(), True
+            self.assertFalse(await llm.release_before_gpu())
+            stop.assert_not_called()
+            llm._gpu, llm._cpu_only = False, True
+            self.assertTrue(await llm._should_return_to_gpu())     # 生成中(busy)でも GPU に戻す
+        small = self.make(busy=lambda: True)                           # keep_gpu = off: 生成中は戻さない(今までどおり)
+        with mock.patch.object(llm_mod.procman, "is_alive", return_value=True), mock.patch.object(llm_mod, "use_gpu", return_value=True):
+            small._proc, small._gpu, small._cpu_only = fake_proc(), False, True
+            self.assertFalse(await small._should_return_to_gpu())
 
     async def test_release_leaves_cpu_only_child_alone_even_while_in_use(self):
         llm = self.make()

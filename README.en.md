@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.4.0 (2026-12-04 JST)** — the creator agent gets "One more" / "Use as reference", streamed replies, an English page, and chat rename / delete; a small LLM's verdicts are advisory. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.4.1 (2026-12-04 JST)** — fixes the creator agent staying on "thinking" for a minute after a generation starts (you can type again within 3 s). History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.4.1** (2026-12-04): fixes the creator agent staying on "thinking" for over a minute after starting a generation: once a generation is accepted, the turn ends with a fixed reply instead of another LLM call (type again within 3 s). On PCs with 64GB+ VRAM the bundled LLM stays on the GPU during generation (`[llm] keep_gpu`), so reviews and replies are not slowed down by the CPU
 - **v2.4.0** (2026-12-04): a stronger creator-agent page: **"One more"** on finished outputs (new seed, no LLM) and **"Use as reference"**, **streamed replies**, an **English** page (the LLM replies in English too), **rename / delete** chats, elapsed seconds and completion notifications, per-chat **auto review** (Standard / All / Off). E4B's visual verdicts are advisory and never trigger automatic regeneration; a second music video while one is running in the same chat always asks
 - **v2.3.0** (2026-12-04): when installing the agent, setup **recommends the bundled LLM from RAM and VRAM** (30GB+ RAM → 26B A4B, 8GB-class VRAM with 23GB+ RAM → 12B, otherwise E4B), states the extra download, and remembers a "no". The agent page shows "同梱 LLM: Gemma 4 E4B · 文脈 16384 · 思考 ON" in its connection panel
 - **v2.2.7** (2026-12-03): the creator agent's "finished outputs" panel is easier to follow: it scrolls to and highlights a new result, shows "previous outputs (waiting for the new generation)" dimmed while something is generating, and prints the prompt each output came from

@@ -425,6 +425,21 @@ class LlmSpec:
         return dict(self.env_add)
 
 
+KEEP_GPU_MIN_MIB = 64 * 1024     # 総 VRAM がこれ以上なら、生成中も LLM を GPU に置いたまま(エンジンと同居しても足りる。PRO 6000 の 96GB など)
+
+
+def keeps_gpu(cfg: Settings, total_mib: Optional[int] = None) -> bool:
+    """生成(GPU の仕事)の間も、同梱 LLM を GPU に置いたままにするか。[llm] keep_gpu = on / off で固定、auto は総 VRAM で決める。
+    2026-12-04: 96GB の PC でも画像の生成のたびに LLM を CPU に逃がし、エージェントの 1 回の返事に 84 秒(GPU なら 3 秒)かかった。"""
+    value = str(cfg.llm.get("keep_gpu") or "auto").strip().lower()
+    if value in ("on", "true", "yes", "1"):
+        return True
+    if value in ("off", "false", "no", "0"):
+        return False
+    total = total_mib if total_mib is not None else smi_mib("total")
+    return bool(total and total >= KEEP_GPU_MIN_MIB)
+
+
 class Llm:
     """llama-server の子プロセス 1 つ。busy() が True の間(GPU の仕事が走っている・待っている間)は、CPU 専用で動かす(待たせない)。"""
 
@@ -446,6 +461,7 @@ class Llm:
         self._users = 0               # chat / 強化の最中の数(release_before_gpu はこれが 0 になるのを待つ)
         self._download: Optional[dict] = None   # 取得中なら {what: binary / model / mmproj, done, total}(画面に進み具合を出す)
         self._start_lock = asyncio.Lock()
+        self._keep_gpu: Optional[bool] = None      # keeps_gpu の結果(総 VRAM は変わらないので 1 回だけ調べる)
 
     @property
     def base_url(self) -> str:
@@ -493,9 +509,19 @@ class Llm:
                 self._starting = False
             return self.base_url
 
+    async def keeps_gpu(self) -> bool:
+        if self._keep_gpu is None:
+            self._keep_gpu = await asyncio.to_thread(keeps_gpu, self.cfg) if await asyncio.to_thread(use_gpu, self.mode) else False
+            if self._keep_gpu:
+                log.info("LLM: VRAM に余裕があるので、生成の間も GPU に置いたままにします([llm] keep_gpu)")
+        return self._keep_gpu
+
     async def _should_return_to_gpu(self) -> bool:
-        """CPU 専用で動いている子を、GPU 版に戻してよいか。GPU の仕事が走っても待ってもいなくて、他に使っている chat が無いときだけ。"""
-        if self._external or self._proc is None or self._releasing or self._users > 1 or self.busy():
+        """CPU 専用で動いている子を、GPU 版に戻してよいか。GPU の仕事が走っても待ってもいなくて(VRAM に余裕がある PC なら走っていても)、
+        他に使っている chat が無いときだけ。"""
+        if self._external or self._proc is None or self._releasing or self._users > 1:
+            return False
+        if self.busy() and not await self.keeps_gpu():
             return False
         return await asyncio.to_thread(use_gpu, self.mode)
 
@@ -518,7 +544,8 @@ class Llm:
 
     async def _start(self) -> None:
         gpu = await asyncio.to_thread(use_gpu, self.mode)
-        cpu_only = gpu and bool(self.busy())       # GPU の仕事が走っている(待っている)間は、GPU を隠して CPU だけで動かす
+        # GPU の仕事が走っている(待っている)間は、GPU を隠して CPU だけで動かす(VRAM に余裕がある PC では GPU のまま)
+        cpu_only = gpu and bool(self.busy()) and not await self.keeps_gpu()
         model = model_of(self.cfg)
         ram = host_ram_gib()
         if model["min_ram_gib"] and ram is not None and ram < model["min_ram_gib"]:
@@ -624,6 +651,8 @@ class Llm:
         chat / 強化の最中なら、その終わりを待ってから止める。CPU だけで動いている子は VRAM を持たないので、待たず、止めない。
         """
         if self._proc is None or not self._gpu:
+            return False
+        if await self.keeps_gpu():      # VRAM に余裕がある PC: エンジンと同居させ、止めない(止めると次の返事が CPU で遅くなる)
             return False
         self._releasing = True       # 止める子に新しい chat を載せない(止まるまでの数秒だけ、入れずに待たせる)
         try:
@@ -751,5 +780,5 @@ class Llm:
                 "gpu_setting": str(self.mode),
                 "free_vram_mib": smi_mib("free"), "starts": self.starts, "port": self.port,
                 "gguf": str(gguf) if gguf else None, "mmproj": str(mmproj) if mmproj else None, "binary": str(binary) if binary else None,
-                "in_use": self._users, "gpu_work": bool(self.busy()), "error": self._error,
+                "in_use": self._users, "gpu_work": bool(self.busy()), "keep_gpu": self._keep_gpu, "error": self._error,
                 "download": dict(self._download) if self._download else None}

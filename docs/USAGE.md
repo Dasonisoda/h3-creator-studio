@@ -1125,6 +1125,7 @@ subtitle_font = "Meiryo"
 | `[llm]` の `port` | 同梱 LLM のポート(既定 8701) |
 | `[llm]` の `model` | 同梱 LLM のモデル。`"e4b"`(既定。Gemma 4 E4B、約 4.4GB、どの PC でも)/ `"12b"`(Gemma 4 12B、約 7.4GB。**VRAM 8GB 以上かつ RAM 24GB 以上**向け: エージェントの品質確認が E4B より丁寧になる(実測 8/8 対 4/8 シーン記録)。GPU が生成で埋まっている間は CPU で動き RAM を 8GB 近く使うので、RAM 16GB の PC には勧めない)/ `"26b-a4b"`(Gemma 4 26B A4B、約 11.3GB + 投影 1.2GB。**RAM 32GB 以上の PC 向け**: エキスパートを RAM に置き、空き VRAM に応じて 12GB 以上なら全部 GPU、8GB 級・6GB 級・4GB 級は VRAM にキャッシュ、収まらなければ CPU 専用。思考つきでツール呼び出しが正確になるので、制作エージェントに向く。setup はエージェントを入れるときに **RAM と VRAM から勧める**: RAM 30GB 以上なら 26B A4B、VRAM 8GB 級以上かつ RAM 23GB 以上なら 12B、それ以外は E4B のまま。勧めるときに追加のダウンロード量(12B 約 7.4GB、26B A4B 約 12.5GB。この setup の中で取得)も出す。n と答えると `model = "e4b"` を書いて次から聞かない。`setup --llm-model 12b` のように指定もできる)。 |
 | `[llm]` の `ctx` | 同梱 LLM の文脈長(トークン。既定 16384)。制作エージェントは管理役からこの値を受け取り、会話の履歴をこれに収める(品質確認は画像を何枚も見るので、16384 では古い履歴を落としながら進む)。VRAM に余裕があれば 32768 に |
+| `[llm]` の `keep_gpu` | 生成(画像・動画・音楽)の間も同梱 LLM を GPU に置いたままにするか。`auto`(既定。総 VRAM 64GB 以上の PC だけ)/ `on` / `off`。置いたままにしないと、生成のたびに LLM を CPU に逃がすので、その間の制作エージェントの返事や自動確認が遅くなる(96GB の PC で 84 秒 対 3 秒)。VRAM の小さい PC で `on` にすると、エンジンの VRAM が足りなくなることがある |
 | `[llm]` の `gpu` | `auto`(空きに入る分だけ GPU)/ `off`(CPU のみ)/ `all` / 層数 |
 | `[llm]` の `gguf` / `llama_server` / `mmproj` / `tools_dir` | LLM のファイルを自分で指すとき / 取得先のフォルダ |
 | `[mv]` の `tools_python` | MV・ショート動画の音声処理の Python(空なら `components/mvtools/.venv`) |
