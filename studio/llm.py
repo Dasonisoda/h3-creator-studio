@@ -56,13 +56,23 @@ MODELS = {
 MOE_MIN_RAM_HINT = "RAM 32GB 以上"
 # MoE のモデルの載せ方: (必要な空き VRAM MiB, llama-server の追加の引数, 説明)。上から順に、空きが収まる最初のもの。どれにも収まらなければ CPU 専用。
 # 数値は実測(gemma-4-26b-a4b-low-vram-guide: 4GB 級 3.7GB / 6GB 級 6.1GB / 8GB 級 7.8GB / 全部 GPU 12.4GB)に、KV と計算用の余白を足したもの
+# まとめ読み(prefill)の単位。エキスパートを RAM に置く級では、まとめ読みのたびに重みを GPU に送るので、単位を大きくして送る回数を減らす
+# (2026-12-04 の実測、エージェントの 6,335 トークン: キャッシュ 2.6GB 12.9 → 6.3 秒、キャッシュなし 17.7 → 7.9 秒。docs/llm-26b-tiers-20261204.md)。
+# 計算用の領域が約 0.5GB 増える。キャッシュを削って入れると生成が 20〜30% 落ち、ふだんのターン(読み込みは増えた分だけ、生成は毎回)では
+# かえって遅くなったので、キャッシュは削らず、VRAM に余裕があるときだけ足す(しきい値 = 使う量 + 約 0.3GB)。
+BIG_UBATCH = ["-ub", "2048", "-b", "2048"]
 MOE_TIERS = (
     (13500, [], "全部 GPU"),
+    (9100, ["-cmoe", "--moe-cache-mib", "3900"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 3.9GB をキャッシュ、まとめ読み 2048"),
     (8800, ["-cmoe", "--moe-cache-mib", "3900"], "エキスパートは CPU、VRAM に 3.9GB をキャッシュ"),
+    (7800, ["-cmoe", "--moe-cache-mib", "2600"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 2.6GB をキャッシュ、まとめ読み 2048"),
     (7000, ["-cmoe", "--moe-cache-mib", "2600"], "エキスパートは CPU、VRAM に 2.6GB をキャッシュ"),
+    (4700, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0、まとめ読み 2048"),
     (4600, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"], "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0"),
+    (4400, ["-cmoe"] + BIG_UBATCH, "エキスパートは CPU(キャッシュなし)、まとめ読み 2048"),
     (3900, ["-cmoe"], "エキスパートは CPU(キャッシュなし)"),
 )
+MMPROJ_ON_GPU_MIN_MIB = 7000   # これより小さい級では、投影ファイル(1.2GB)を CPU に置く
 IMAGE_MAX_SIDE = 1024      # LLM に渡す画像は、長辺をこれまでに縮める
 FIT_TARGET_MIB = 1536      # --fit が GPU に残す余白(MiB)
 N_CTX = 16384             # 画像 edit のプロンプト強化(H3-Image のガイド本文 + 参照画像)が 1 万トークンを超えるので、8192 では足りなかった
@@ -273,7 +283,7 @@ def moe_args(free_mib: Optional[int], mmproj: bool = False) -> Optional[list]:
     for need, args, _ in MOE_TIERS:
         if free_mib >= need:
             out = list(args)
-            if mmproj and need <= 4600:
+            if mmproj and need < MMPROJ_ON_GPU_MIN_MIB:
                 out += ["--no-mmproj-offload"]
             return out
     return None
@@ -381,7 +391,7 @@ def shrink_image(data: bytes, mime: str, max_side: int = IMAGE_MAX_SIDE) -> tupl
 
 
 def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: bool = False, mmproj: Optional[Path] = None,
-                  model: Optional[dict] = None, free_mib: Optional[int] = None) -> list:
+                  model: Optional[dict] = None, free_mib: Optional[int] = None, slot_dir: Optional[Path] = None) -> list:
     """cpu_only: CUDA 版の llama-server を、GPU に 1 層も載せずに起動する(環境変数 CPU_ONLY_ENV と組み合わせる)。
     mmproj: 画像・音声を読む投影ファイル(あれば付ける。CPU 専用でも付ける)。
     model: MODELS の 1 つ(無ければ E4B)。MoE のモデルは --fit でなく MOE_TIERS で載せ方を決める(free_mib = 空き VRAM)。思考は model["reasoning"]。"""
@@ -391,6 +401,8 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
            "--reasoning-format", "auto"]            # 思考は reasoning_content に分け、content には答えだけ(要求ごとに enable_thinking で思考を足されても崩れない)
     if mmproj:
         cmd += ["--mmproj", str(mmproj)]
+    if slot_dir:
+        cmd += ["--slot-save-path", str(slot_dir)]      # KV キャッシュの保存と復元(止める前に保存し、起動したら戻す)
     if gpu and cpu_only:
         cmd += ["-ngl", "0", "--fit", "off"]
     elif gpu and model.get("moe"):
@@ -423,6 +435,16 @@ class LlmSpec:
 
     def env(self, d, p) -> dict:
         return dict(self.env_add)
+
+
+SLOT_MIN_TOKENS = 512           # これより短い読み込みは保存しない(保存しても得が無い)
+
+
+def kv_slot_name(gguf: Path, cmd: list) -> str:
+    """KV キャッシュの保存ファイルの名前。モデル・文脈長・KV の型が同じときだけ戻せるので、名前に入れる(級をまたいでも型が同じなら戻せる)。"""
+    ctx = cmd[cmd.index("-c") + 1] if "-c" in cmd else "0"
+    kv = cmd[cmd.index("-ctk") + 1] if "-ctk" in cmd else "f16"
+    return f"{gguf.stem}-c{ctx}-{kv}.bin"
 
 
 KEEP_GPU_MIN_MIB = 64 * 1024     # 総 VRAM がこれ以上なら、生成中も LLM を GPU に置いたまま(エンジンと同居しても足りる。PRO 6000 の 96GB など)
@@ -462,6 +484,8 @@ class Llm:
         self._download: Optional[dict] = None   # 取得中なら {what: binary / model / mmproj, done, total}(画面に進み具合を出す)
         self._start_lock = asyncio.Lock()
         self._keep_gpu: Optional[bool] = None      # keeps_gpu の結果(総 VRAM は変わらないので 1 回だけ調べる)
+        self._slot_name: Optional[str] = None      # いまの子プロセスの KV キャッシュの保存ファイル名(None = 保存しない)
+        self.kv_restored = 0                       # 最後の起動で戻せた KV のトークン数(画面・検査用)
 
     @property
     def base_url(self) -> str:
@@ -593,8 +617,10 @@ class Llm:
         """llama-server の子プロセスを起動し、応答するまで待つ。途中で終了したら LlmError(exited = True)。"""
         free = await asyncio.to_thread(smi_mib, "free") if gpu and not cpu_only else None
         model = model_of(self.cfg)
-        spec = LlmSpec(dir=exe.parent, port=self.port, label=f"LLM({model['label']})",
-                       cmd=build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model, free),
+        slot_dir = self._slot_dir()
+        cmd = build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model, free, slot_dir)
+        self._slot_name = kv_slot_name(gguf, cmd) if slot_dir else None
+        spec = LlmSpec(dir=exe.parent, port=self.port, label=f"LLM({model['label']})", cmd=cmd,
                        env_add=dict(CPU_ONLY_ENV) if cpu_only else {})
         self._proc, self._gpu, self._cpu_only = procman.start(spec), gpu and not cpu_only, cpu_only    # Linux の PDEATHSIG のため、イベントループのスレッドから起動する
         self._with_projector = mmproj is not None
@@ -609,6 +635,7 @@ class Llm:
                 raise err
             if await self._healthy():
                 log.info("LLM の準備ができました(%.0f 秒、%s)", waited, "GPU あり" if self._gpu else "CPU")
+                await self._restore_slot()
                 return
             await asyncio.sleep(self.poll_s)
             waited += self.poll_s
@@ -616,13 +643,63 @@ class Llm:
         raise LlmError(f"llama-server が {HEALTH_TIMEOUT_S} 秒以内に準備できませんでした")
 
     async def stop(self) -> bool:
-        """自分で起動した子プロセスを止める。止めたら True(外部の llama-server には触れない)。"""
+        """自分で起動した子プロセスを止める。止めたら True(外部の llama-server には触れない)。止める前に KV キャッシュを保存する。"""
+        if self._proc is None:
+            return False
+        await self._save_slot()
         proc, self._proc = self._proc, None
         if proc is None:
             return False
         self._cpu_only = False
         await asyncio.to_thread(procman.stop, proc)
         return True
+
+    # ---- KV キャッシュの保存と復元 ----
+    # LLM を入れ替える(GPU 版 ↔ CPU 専用、級の変更、管理役の再起動)と、読み込んだ会話の KV が消え、次の要求は全部を読み直す。
+    # CPU 専用の 26B A4B ではエージェントの 6,335 トークンに 69 秒かかった。止める前に保存し、起動したら戻すと、読み直しは増えた分だけ
+    # (2026-12-04 の実測: 保存 0.4 秒、復元 0.4 秒、戻した後の読み込み 5 トークン・0.5 秒。docs/llm-26b-tiers-20261204.md)。
+
+    def _slot_dir(self) -> Optional[Path]:
+        if str(self.cfg.llm.get("save_kv", "on")).strip().lower() in ("off", "false", "no", "0"):
+            return None
+        d = tools_dir_of(self.cfg) / "slots"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        return d
+
+    async def _save_slot(self) -> None:
+        """いちばん長く読み込んだスロットの KV をファイルに保存する(失敗しても止めるのは続ける)。"""
+        if self._external or self._proc is None or not self._slot_name:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=2.0), transport=self.transport) as c:
+                slots = (await c.get(self.base_url + "/slots")).json()
+                best = max((x for x in slots if isinstance(x, dict) and not x.get("is_processing")),
+                           key=lambda x: x.get("n_prompt_tokens") or 0, default=None)
+                if not best or (best.get("n_prompt_tokens") or 0) < SLOT_MIN_TOKENS:
+                    return
+                r = await c.post(f"{self.base_url}/slots/{best['id']}?action=save", json={"filename": self._slot_name})
+                if r.status_code == 200:
+                    log.info("LLM: KV キャッシュを保存しました(%s トークン、%s)", r.json().get("n_saved"), self._slot_name)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+
+    async def _restore_slot(self) -> None:
+        """起動した直後に、同じモデル・文脈長・KV の型で保存した KV をスロット 0 に戻す(無ければ何もしない)。"""
+        self.kv_restored = 0
+        d = self._slot_dir()
+        if self._external or not self._slot_name or d is None or not (d / self._slot_name).is_file():
+            return
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=2.0), transport=self.transport) as c:
+                r = await c.post(self.base_url + "/slots/0?action=restore", json={"filename": self._slot_name})
+                if r.status_code == 200:
+                    self.kv_restored = int(r.json().get("n_restored") or 0)
+                    log.info("LLM: KV キャッシュを戻しました(%d トークン。次の要求は増えた分だけ読む)", self.kv_restored)
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+            pass
 
     def idle_stoppable(self) -> bool:
         """止めてよい待機中の子プロセスか(自分で起動した・使っている chat が無い・起動中でも止めている最中でもない)。RAM の少ない PC で、

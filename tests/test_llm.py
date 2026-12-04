@@ -113,12 +113,19 @@ class SettingsTest(unittest.TestCase):
             llm_mod.model_of(types.SimpleNamespace(llm={"model": "70b"}))
         self.assertEqual(llm_mod.moe_args(None), [])                                            # 空きが分からなければ全部 GPU
         self.assertEqual(llm_mod.moe_args(20000), [])
-        self.assertEqual(llm_mod.moe_args(9000), ["-cmoe", "--moe-cache-mib", "3900"])
+        self.assertEqual(llm_mod.moe_args(9000), ["-cmoe", "--moe-cache-mib", "3900"])          # キャッシュは削らない
+        self.assertEqual(llm_mod.moe_args(9500), ["-cmoe", "--moe-cache-mib", "3900", "-ub", "2048", "-b", "2048"])     # 余裕があればまとめ読みを大きく
         self.assertEqual(llm_mod.moe_args(7500), ["-cmoe", "--moe-cache-mib", "2600"])
-        self.assertEqual(llm_mod.moe_args(5000, mmproj=True), ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmproj-offload"])
+        self.assertEqual(llm_mod.moe_args(7900), ["-cmoe", "--moe-cache-mib", "2600", "-ub", "2048", "-b", "2048"])
+        self.assertEqual(llm_mod.moe_args(4500), ["-cmoe", "-ub", "2048", "-b", "2048"])
+        self.assertEqual(llm_mod.moe_args(4000), ["-cmoe"])
+        self.assertEqual(llm_mod.moe_args(7900, mmproj=True)[-1], "2048")                       # 7GB 級以上は投影も GPU
+        self.assertEqual(llm_mod.moe_args(4800, mmproj=True)[-1], "--no-mmproj-offload")
+        self.assertEqual(llm_mod.moe_args(5000, mmproj=True), ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0",
+                                                               "-ub", "2048", "-b", "2048", "--no-mmproj-offload"])
         self.assertEqual(llm_mod.moe_args(4000), ["-cmoe"])
         self.assertIsNone(llm_mod.moe_args(2000))                                               # 収まらない → CPU 専用
-        self.assertEqual(llm_mod.moe_tier_label(9000), llm_mod.MOE_TIERS[1][2])
+        self.assertEqual(llm_mod.moe_tier_label(9000), llm_mod.MOE_TIERS[2][2])
 
     def test_build_command_moe_model(self):
         m = llm_mod.MODELS["26b-a4b"]
@@ -344,6 +351,53 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(llm_mod.procman, "is_alive", return_value=True), mock.patch.object(llm_mod, "use_gpu", return_value=True):
             small._proc, small._gpu, small._cpu_only = fake_proc(), False, True
             self.assertFalse(await small._should_return_to_gpu())
+
+    def test_kv_slot_name_and_save_path_flag(self):
+        cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m/gemma-26b.gguf"), 8701, True, "auto", model=llm_mod.MODELS["26b-a4b"],
+                                    free_mib=9000, slot_dir=Path("/s"))
+        self.assertEqual(cmd[cmd.index("--slot-save-path") + 1], "/s")
+        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), cmd), "gemma-26b-c16384-f16.bin")
+        q8 = llm_mod.build_command(Path("/x/llama-server"), Path("/m/gemma-26b.gguf"), 8701, True, "auto", model=llm_mod.MODELS["26b-a4b"], free_mib=5000)
+        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), q8), "gemma-26b-c16384-q8_0.bin")     # KV の型が違う級とは混ぜない
+        self.assertNotIn("--slot-save-path", q8)
+
+    async def test_kv_cache_is_saved_before_stop_and_restored_after_start(self):
+        """止める前に、いちばん長く読み込んだスロットの KV を保存し、起動したらスロット 0 に戻す。短すぎる・処理中のスロットは保存しない。"""
+        calls = []
+
+        def handler(req):
+            calls.append((req.method, req.url.path, req.url.query.decode(), req.content.decode()))
+            if req.url.path == "/slots":
+                return httpx.Response(200, json=[{"id": 0, "n_prompt_tokens": 300, "is_processing": False},
+                                                 {"id": 2, "n_prompt_tokens": 6400, "is_processing": False},
+                                                 {"id": 3, "n_prompt_tokens": 9000, "is_processing": True}])
+            if "action=save" in req.url.query.decode():
+                (self.root / "tools" / "slots" / "m-c16384-f16.bin").write_bytes(b"kv")
+                return httpx.Response(200, json={"n_saved": 6400})
+            if "action=restore" in req.url.query.decode():
+                return httpx.Response(200, json={"n_restored": 6400})
+            return httpx.Response(200 if req.url.path == "/health" else 404, json={})
+        llm = Llm(make_cfg(self.root), transport=httpx.MockTransport(handler), poll_s=0.01, settle_s=0)
+        self.assertEqual(llm._slot_dir(), self.root / "tools" / "slots")
+        llm._slot_name = "m-c16384-f16.bin"
+        with mock.patch.object(llm_mod.procman, "stop"), mock.patch.object(llm_mod.procman, "is_alive", return_value=True):
+            llm._proc = fake_proc()
+            self.assertTrue(await llm.stop())
+        save = [c for c in calls if "action=save" in c[2]]
+        self.assertEqual(len(save), 1)
+        self.assertEqual(save[0][1], "/slots/2")                                     # 処理中のスロット 3 でなく、2
+        self.assertIn("m-c16384-f16.bin", save[0][3])
+        await llm._restore_slot()
+        self.assertEqual(llm.kv_restored, 6400)
+        self.assertTrue(any(c[1] == "/slots/0" and "action=restore" in c[2] for c in calls))
+
+    async def test_kv_cache_off_and_missing_file(self):
+        llm = Llm(make_cfg(self.root, save_kv="off"), transport=chat_transport([]), poll_s=0.01, settle_s=0)
+        self.assertIsNone(llm._slot_dir())
+        on = Llm(make_cfg(self.root), transport=chat_transport(calls := []), poll_s=0.01, settle_s=0)
+        on._slot_name = "nothing-saved-yet.bin"
+        await on._restore_slot()                                                      # ファイルが無ければ何も送らない
+        self.assertEqual((on.kv_restored, calls), (0, []))
 
     async def test_release_leaves_cpu_only_child_alone_even_while_in_use(self):
         llm = self.make()
