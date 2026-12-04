@@ -1,0 +1,31 @@
+# yuzu-creator-agent の設定。config.toml に写して書き換える(config.toml は git に入れない)。
+# 環境変数 YUZU_AGENT_CONFIG で設定ファイルの場所、YUZU_AGENT_API_KEY でキー(api_key_file より優先)を指定できる。
+
+[llm]
+# provider = "studio" なら、YUZU Creator Studio の同梱 LLM を使う(接続先・モデル名・キーは要らない。studio が起動して口を返す)。
+# それ以外は OpenAI 互換の chat/completions を直接指す。llama.cpp の llama-server なら http://127.0.0.1:<port>/v1(モデル名は /v1/models が返す id)
+provider = "openai"
+# tools = "core" なら、LLM に出すツールを制作に要る 18 個に絞る(E4B など小さいモデル向け。既定 "full" = 43 個)
+tools = "full"
+# context_tokens = LLM の文脈長(トークン)。書くと履歴をこれに収める(provider = "studio" では studio が返すので要らない。0 / 省略 = 大きい LLM)
+# context_tokens = 16384
+# thinking = "auto"(既定)なら provider = "studio" のときだけ要求ごとに思考を ON にする(Gemma 4 は思考 ON でツール呼び出しが正確)。自分の llama-server でも思考を使うなら "on"
+# thinking = "auto"
+base_url = "http://127.0.0.1:64650/v1"
+model = "models/gemma-4-26B-A4B-it-UD-IQ3_S.gguf"
+api_key_file = "~/.yuzu-agent-apikey"      # Bearer に載せる文字列を 1 行書いたファイル(llama-server に --api-key が無ければ中身は何でもよい)
+timeout_seconds = 300
+max_tokens = 8192
+retry_max_tokens = 16384
+
+[studio]
+root = "/home/you/h3-creator-studio"       # YUZU Creator Studio のフォルダ(絶対パス。<root>/.venv の Python と <root>/agent/mcp_server.py を使う)
+# root = 'C:\Users\you\h3-creator-studio'   # Windows は ' で囲む(\ をそのまま書ける)
+url = "http://127.0.0.1:8700"
+
+[app]
+port = 8710
+data_dir = "data"                           # 会話(SQLite)・プレビュー・添付の置き場所
+# auto_approve = true なら、新しい会話の「おまかせ(自動実行)」が最初から ON(画面のトグルで会話ごとに切り替えられる)。
+# ON でも削除・中止は承認カードで聞き、生成の開始は 1 時間に 6 回まで(超えたら承認カードに戻る)
+auto_approve = false

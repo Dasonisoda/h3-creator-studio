@@ -1,0 +1,11 @@
+# 環境・キャッシュ
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# 会話・プレビュー・ロック(個人のデータ)
+data/
+data-*/
+# この PC の設定(LLM の接続先・絶対パス・API キーの場所)。config.example.toml を写して作る
+config.toml
