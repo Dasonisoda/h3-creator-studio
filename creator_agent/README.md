@@ -18,7 +18,7 @@ LLM を待たせません。ヘッダーの **「おまかせ」** を ON にす
 - 入口はブラウザ(http://127.0.0.1:8710)だけ。Discord や CLI はありません。
 - LLM は OpenAI 互換の API(llama.cpp の llama-server を想定)。**画像入力**(品質確認で生成物のコマを見る)に対応したモデルが要ります。
   **基準の LLM は Gemma 4 26B A4B**(IQ3_S、思考 ON。VRAM 8GB 級でも RAM 30GB 以上なら動く。[docs/llm-validation-20261202.md](docs/llm-validation-20261202.md))。
-  RAM 30GB 未満の PC では Gemma 4 E4B(または 12B)で**縮退して**動きます: ツールを 18 個に絞り、画像の判定は「参考」扱い、品質確認の記録は粗くなります([docs/llm-validation-20261203.md](docs/llm-validation-20261203.md))。
+  RAM 30GB 未満の PC では Gemma 4 E4B(または 12B)で**縮退して**動きます: ツールを 24 個に絞り、画像の判定は「参考」扱い、品質確認の記録は粗くなります([docs/llm-validation-20261203.md](docs/llm-validation-20261203.md))。
 - 人物の同一性はスタジオの**顔照合**(insightface)の数値で判定します(LLM の目では当てにならないため。スタジオ側で `setup --only facecheck`)。
 
 ## 使い方
@@ -54,7 +54,7 @@ The agent is deliberately limited to "ask in natural language, see the results" 
 
 - Browser only (http://127.0.0.1:8710). OpenAI-compatible LLM endpoint (llama.cpp's llama-server); the model must accept **image input** for the review.
   **The baseline LLM is Gemma 4 26B A4B** (IQ3_S, thinking on; runs on an 8GB-class GPU with 30GB+ RAM — see [docs/llm-validation-20261202.md](docs/llm-validation-20261202.md)).
-  With less than 30GB RAM the agent **degrades** to Gemma 4 E4B (or 12B): 18 tools, the LLM's visual verdicts are advisory, review records are coarser ([docs/llm-validation-20261203.md](docs/llm-validation-20261203.md)).
+  With less than 30GB RAM the agent **degrades** to Gemma 4 E4B (or 12B): 24 tools, the LLM's visual verdicts are advisory, review records are coarser ([docs/llm-validation-20261203.md](docs/llm-validation-20261203.md)).
 - Person identity is judged by the studio's deterministic **face check** (insightface), not by the LLM's eyes.
 
 **Setup**: answer "yes" to "Use the creator agent?" in YUZU Creator Studio's setup (or `setup --agent`); nothing extra is downloaded. The agent starts with the supervisor and opens from the "Agent" button (http://127.0.0.1:8710). It shares the supervisor's bundled LLM (baseline Gemma 4 26B A4B; degraded to E4B below 30GB RAM); for your own LLM put `provider = "openai"` and the endpoint under `[agent]` in `studio.local.toml` (`config.example.toml` lists every key; the supervisor writes `outputs/agent/config.toml` in the same shape). Developers: `cd creator_agent && ../.venv/bin/python -m pytest -q tests` and `node --test tests/*.test.mjs`.

@@ -51,12 +51,12 @@ def test_budget_cannot_be_used_for_unreviewed_or_different_scene(config):
 
 async def test_recovery_does_not_retry_running_or_completed_scenes(config):
     agent,store,mcp,llm,chat=setup(config)
-    async def http(*args):return {'state':'running','scenes':[{'index':1,'status':'done'}]}
-    agent.production.http=http
+    async def project(*args,**kw):return {'state':'running','scenes':[{'index':1,'status':'done'}]}
+    agent.production.project=project
     with pytest.raises(ValueError):await agent.production.call(chat,'recover_project',{'project_id':'project-1'})
     assert not mcp.calls
-    async def failed(*args):return {'state':'failed','scenes':[{'index':1,'status':'done'},{'index':2,'status':'failed'}]}
-    agent.production.http=failed
+    async def failed(*args,**kw):return {'state':'failed','scenes':[{'index':1,'status':'done'},{'index':2,'status':'failed'}]}
+    agent.production.project=failed
     await agent.production.call(chat,'recover_project',{'project_id':'project-1'})
     assert mcp.calls[0]==('retry_scene',{'project_id':'project-1','kind':'mv','index':2,'render':True})
     store.db.close()

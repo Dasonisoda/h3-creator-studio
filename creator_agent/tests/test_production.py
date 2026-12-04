@@ -24,6 +24,25 @@ async def test_production_memo_is_saved_and_injected_after_restart(config):
     store.db.close()
 
 
+async def test_memo_records_are_written_by_code_not_llm(config):
+    agent,store,mcp,llm,chat = setup(config,call('update_production',{'changes':{
+        'stage':'finished','requests':['でっちあげ'],'operations':['x'],'song_analysis':'y','concept':'夕暮れ'}}))
+    agent.submit(chat,'夕暮れの MV を作りたい')
+    await agent.tasks[chat]
+    memo = store.production(chat)
+    assert memo['concept'] == '夕暮れ'
+    assert memo['stage'] == 'planning' and memo['requests'] == ['夕暮れの MV を作りたい']
+    assert 'operations' not in memo and 'song_analysis' not in memo
+    agent.submit(chat,'縦型にして')
+    await agent.tasks[chat]
+    assert store.production(chat)['requests'] == ['夕暮れの MV を作りたい','縦型にして']
+    memo = store.production(chat); memo['last_error'] = '参照画像が見つかりません'; store.save_production(chat, memo)
+    agent.submit(chat,'もう一度')
+    await agent.tasks[chat]
+    assert 'last_error' not in store.production(chat)
+    store.db.close()
+
+
 async def test_trial_is_short_and_requires_approval(config):
     agent,store,mcp,llm,chat = setup(config,call('generate_trial',{'prompt':'A person walking','image_id':'image-1','aspect':'9:16'}))
     agent.submit(chat,'短い試作')
@@ -89,16 +108,15 @@ async def test_scene_verdict_can_follow_delivered_preview(config):
 
 async def test_finishing_calls_are_scoped_to_studio_ids(config):
     agent,store,mcp,llm,chat=setup(config)
-    calls=[]
-    async def http(method,path,data=None):
-        calls.append((method,path,data))
-        return {'id':'edit-1'}
-    agent.production.http=http
+    async def call(name,args):
+        mcp.calls.append((name,args))
+        return {'content':[{'type':'text','text':json.dumps({'id':'edit-1','edit_id':'edit-1'})}]}
+    mcp.call=call
     await agent.production.call(chat,'prepare_edit',{'name':'仕上げ','clips':[{'id':'video-1','kind':'video','in':1,'out':4}],'audio_mode':'mix','song_id':'song-1','song_db':-9})
-    assert calls[0][1]=='/api/edit'
-    assert calls[0][2]['state']['audio']['song_db']==-9
+    assert mcp.calls[0][0]=='create_edit'
+    assert mcp.calls[0][1]['state']['audio']['song_db']==-9
     await agent.production.call(chat,'export_edit',{'edit_id':'edit-1'})
-    assert calls[1][1]=='/api/edit/edit-1/export'
+    assert mcp.calls[1]==('export_edit',{'edit_id':'edit-1'})
     with pytest.raises(ValueError): agent.validated('get_edit',{'edit_id':'../secret'})
     store.db.close()
 

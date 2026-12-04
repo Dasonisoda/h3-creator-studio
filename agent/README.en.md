@@ -92,6 +92,9 @@ If `mcp` is not installed, the server stops and the agent's MCP log shows the co
 | `select_scene_take` | Select a saved take without regeneration. If all scenes are ready, the project reassembles |
 | `control_project` | Pause, resume, cancel or reassemble |
 | `check_character` | Compares the reference person image with frames of each scene by face embeddings (insightface): per scene sim_max and same / different / uncertain / no_face / no_reference_face. Base identity judgements on this, not on eyesight. Needs `setup --only facecheck` |
+| `describe_image` | Describes a gallery image as a music-video character (appearance, clothing, art style, sure facts) with the bundled LLM |
+| `upscale_media` | Upscales a finished image or video 2x / 4x (returns the job) |
+| `create_edit` / `get_edit` / `export_edit` | Low-level: create, show and render a simple edit (clip order + audio) from the edit tab; used by the bundled creator agent's finishing step |
 
 Example instruction: "Make a 16:9 music video from the newest song in the gallery and the image of the woman in the cafe. When it is done, redo only scene 3 with a slower camera."
 

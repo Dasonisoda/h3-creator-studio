@@ -160,6 +160,15 @@ class ResolveParamsTest(LedgerBase):
         self.assertEqual(self.resolve(story="x", images=[])["images"], [])
         self.assertEqual(len(self.resolve(story="x", images=five[:4])["images"]), 4)
 
+    def test_a_job_id_resolves_to_its_single_image(self):
+        # エージェントの LLM はジョブの ID と出力の ID を混同する(2026-12-04 の実例)。生成物が 1 つだけなら読み替える
+        p = self.root / "uploads" / "made.png"
+        p.write_bytes(png_bytes())
+        made = self.ledger.add_output("image", p, "image", "job-xyz", filename="made.png", params={})
+        got = self.resolve(story="x", images=[{"id": "job-xyz", "role": "scenery"}])["images"]
+        self.assertEqual(got[0]["id"], made["id"])
+        self.assertRejects("参照画像 1が見つかりません", story="x", images=[{"id": "job-none", "role": "scenery"}])
+
     def test_person_comes_first_and_descriptions_default_to_the_ledger_prompt(self):
         p = self.resolve(story="x", images=[self.scenery(), self.person(), self.scenery(self.town, description="夕方の街")])
         self.assertEqual([(i["id"], i["role"]) for i in p["images"]], [(self.girl["id"], "person"), (self.garden["id"], "scenery"), (self.town["id"], "scenery")])

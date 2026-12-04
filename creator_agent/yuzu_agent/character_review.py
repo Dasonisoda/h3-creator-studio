@@ -3,27 +3,21 @@
 """Present the actual MV reference and scene frames together, without scoring identity."""
 import base64
 import io
-from urllib.parse import unquote
 
 from PIL import Image, ImageOps
 
 
 async def preview(production, args):
-    project = await production.http('GET', f'/api/mv/{args["project_id"]}')
-    image_id = project.get('params', {}).get('image_id')
+    project = await production.project(args['project_id'], 'mv')
+    image_id = (project.get('params') or {}).get('image_id')
     if not image_id:
         raise ValueError('このMVの参照人物画像が確認できません。推測で比較しません。')
-    records = await production.http('GET', '/api/gallery?kind=image&limit=2000')
-    record = next((x for x in records if x['id'] == image_id), None)
-    if not record:
+    try:
+        path = await production.media_file(image_id, 'image')
+    except ValueError as exc:
+        raise ValueError('参照画像の' + str(exc)) from None
+    if path is None:
         raise ValueError('参照画像がギャラリーに見つかりません。')
-    relative = record.get('url', '').split('?', 1)[0]
-    outputs = (production.config.studio_root / 'outputs').resolve()
-    if not relative.startswith('/outputs/'):
-        raise ValueError('参照画像の場所を確認できません。')
-    path = (outputs / unquote(relative[len('/outputs/'):])).resolve()
-    if not path.is_relative_to(outputs) or not path.is_file():
-        raise ValueError('参照画像のファイルが見つかりません。')
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source).convert('RGB')
         image.thumbnail((1024, 1024))
@@ -39,8 +33,8 @@ async def preview(production, args):
     # reliable for identity (2026-12-02: it called a flower reference and a woman's frames "a match"), so the numbers lead.
     face_text = ''
     try:
-        fc = await production.http('POST', f'/api/mv/{args["project_id"]}/facecheck', {'scenes': [int(args['index'])], 'frames': 6})
-        ref_found = bool((fc.get('reference') or {}).get('found'))
+        fc = await production.mcp_json('check_character', {'project_id': args['project_id'], 'kind': 'mv', 'scenes': [int(args['index'])], 'frames': 6})
+        ref_found = bool(fc.get('reference_face_found'))
         scene = next((s for s in fc.get('scenes', []) if s.get('index') == int(args['index'])), None)
         if not ref_found:
             face_text = '【顔照合】参照画像に顔が検出できません。人物の同一性は判定できない（no_reference_face）ので「一致」とは言わないでください。'

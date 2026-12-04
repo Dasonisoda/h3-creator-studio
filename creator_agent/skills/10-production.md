@@ -12,7 +12,7 @@ generate_image / generate_video のpromptは、見えるものを具体的な英
 短い返答を「途中で途切れた」と決めつけないでください。追加された世界観はそのまま保存してください。
 workflow=trial_firstでは、曲全体を作る前にgenerate_trialで5秒の代表シーンを提案し、採用後に本制作へ進みます。
 試作は歌全体のリップシンク検証ではありません。ユーザーが本制作を直接指定したらworkflow=fullに更新して試作を省略できます。
-試作を採用すると言われたらworkflow=full・stage=productionに更新し、確定済みの素材と設定で本制作を提案してください。
+試作を採用すると言われたらworkflow=fullに更新し(段階は本制作の開始で自動的に進みます)、確定済みの素材と設定で本制作を提案してください。
 生成条件の整形(enhance_prompt)が必要なら先にまとめて行い、同じ解析を何度も承認させないでください。
 長尺MVはcreate_music_video、物語・ナレーション動画はcreate_short_videoを使います。
 素材のIDはlist_mediaで調べます。実行前にstudio_statusで既存の生成状況を確認してください。

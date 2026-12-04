@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Ground each user requirement in inspected scenes, not in generated scripts."""
 import json
-from urllib.parse import quote
 
 
 async def record(production, chat, args):
     kind=args.get('kind','mv')
-    project=await production.http('GET',f'/api/{kind}/{quote(args["project_id"],safe="")}')
+    project=await production.project(args['project_id'],kind)
     actual={s['index'] for s in project.get('scenes',[])}
     selected=set(args['scene_indices'])
     if not selected<=actual:

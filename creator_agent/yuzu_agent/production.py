@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Durable production decisions and bounded, named Studio operations."""
 import json
-from urllib.parse import quote
+from pathlib import Path
 
-import httpx
 from .finishing import Finishing
 from .inspection import inspect_media
 from .resources import capacity
@@ -13,6 +12,13 @@ from .character_review import preview as preview_character
 from .story_review import record as record_story
 from .review_report import report as review_report
 from .review_report import export as export_review
+
+
+# 制作メモのうち「記録」(コードが事実から書く)の鍵。LLM の update_production はこれらを書けない(2026-12-04: 要約と記録を分ける)。
+# stage は操作の結果から導く。requests はユーザーの依頼の原文(submit が残す)。operations/analyses/scene_versions/last_error/edit_id は結果から。
+RECORD_KEYS = {'stage','operations','analyses','materials','requests','used','scene_versions','last_error','edit_id'}
+def is_record_key(key):
+    return key in RECORD_KEYS or key.endswith('_analysis')
 
 
 def obj(properties, required=()):
@@ -30,7 +36,7 @@ BRIEF = obj({
     'workflow':{'enum':['trial_first','full']},
     'decisions':{'type':'array','items':S,'maxItems':30},
     'avoid':{'type':'array','items':S,'maxItems':20},
-    'next_action':S, 'stage':{'enum':['planning','trial','production','review','revision','finished']},
+    'next_action':S,
 })
 
 SCHEMAS = {
@@ -43,7 +49,7 @@ SCHEMAS = {
  'estimate_production': ('実在する参照MV/ショートの実績から、指定尺のシーン生成時間と完成MP4サイズを推定。画質・画角・リップシンクが異なれば数値を出さない。総必要容量・完了時刻は不明。',obj({'reference_project_id':ID,'kind':{'enum':['mv','short']},'duration_s':{'type':'number','exclusiveMinimum':0,'maximum':3600},'quality':{'enum':['low','fast','standard','high']},'aspect':{'enum':['16:9','9:16','1:1','4:5','5:4']},'lipsync':{'type':'boolean'}},['reference_project_id','duration_s','quality','aspect','lipsync'])),
  'check_resources': ('Studio出力先とエージェント作業先の空き容量を実測。最低空き容量未満なら重い処理を開始しない。必要量の見積もりではない。モデルダウンロード量は不明。',obj({})),
  'inspect_video': ('登録済み動画をCPUで技術検査。音声の有無、黒画面0.5秒、静止2秒、無音0.7秒以上の区間を測定。10分以内。演出の可能性があり自動不合格にしない。動きの自然さ・リップシンクは未判定。',obj({'media_id':ID},['media_id'])),
- 'update_production': ('決定した制作メモを部分更新し永続保存する。既定案とユーザー決定をdecisionsで区別。不明項目を創作しない。', obj({'changes':BRIEF},['changes'])),
+ 'update_production': ('制作メモの要約(目的・世界観・人物・設定・決定・避けること・次の作業)を部分更新し永続保存する。既定案とユーザー決定をdecisionsで区別。不明項目を創作しない。段階(stage)や依頼の原文はコードが記録するので書かない。', obj({'changes':BRIEF},['changes'])),
  'record_scene_check': ('実際に見た最新のシーンフレームの判定を保存する。preview_scenesを先に呼ぶ。takeの変更・再生成後は再確認が必要。verdictは pass(合格)/revise(要修正)/uncertain(判定保留)の英語で。issuesは問題点の配列(無ければ[])。', obj({'project_id':ID,'kind':{'enum':['mv','short']},'index':{'type':'integer','minimum':1},'verdict':{'enum':['pass','revise','uncertain']},'issues':{'type':'array','items':S,'maxItems':12},'fix':S},['project_id','index','verdict','issues'])),
  'generate_trial': ('本制作前の5秒・512pxの代表シーンを生成する。曲全体のMVではない。承認が必要。人物参照画像と具体的な英語promptを指定。', obj({'prompt':S,'image_id':ID,'aspect':{'enum':['16:9','9:16','1:1','4:5','5:4']},'style':S,'seed':{'type':'integer','minimum':0}},['prompt','image_id'])),
  'describe_character': ('Studioの画像解析で人物特徴を取得。source=vision/prompt/defaultを区別して扱う。会話LLMで十分見えるなら不要。',obj({'image_id':ID},['image_id'])),
@@ -91,7 +97,39 @@ def tool_summary(name, args, brief):
 class Production:
     def __init__(self, config, store, mcp):
         self.config,self.store,self.mcp = config,store,mcp
-        self.finishing=Finishing(config,store)
+        self.finishing=Finishing(config,store,self)
+
+    # ---- Studio へは MCP だけで行く(2026-12-04: 内蔵エージェントだけが使える HTTP の抜け道を無くす。残るのは LLM の口 /api/llm/ensure だけ)
+    async def mcp_json(self, name, args):
+        """MCP のツールを呼び、結果の JSON(最初の text)を返す。isError なら RuntimeError。"""
+        raw = await self.mcp.call(name, args)
+        texts = [c.get('text', '') for c in raw.get('content', []) if c.get('type') == 'text']
+        if raw.get('isError'):
+            raise RuntimeError('Studio がエラーを返しました: ' + (texts[0][:200] if texts else name))
+        for text in texts:
+            try:
+                return json.loads(text)
+            except ValueError:
+                continue
+        raise RuntimeError('Studioの応答形式を確認できません。操作済みの可能性があるため、再実行せず状態を確認してください。')
+
+    async def project(self, project_id, kind='mv'):
+        """制作の状態(MCP の get_project の形: project_id / state / params / scenes[index, status, start, end, clip_file, elapsed_s] / output)。"""
+        return await self.mcp_json('get_project', {'project_id': project_id, 'kind': kind, 'include_prompts': True})
+
+    async def media_file(self, media_id, kind='all'):
+        """ギャラリーの 1 件の、この PC のファイルの場所(MCP の list_media の file)。無ければ None。"""
+        for rec in await self.mcp_json('list_media', {'kind': kind, 'limit': 2000}):
+            if rec.get('id') == media_id:
+                path = rec.get('file')
+                if not path:
+                    raise ValueError('ファイルの場所を確認できません。')
+                outputs = (self.config.studio_root / 'outputs').resolve()
+                resolved = Path(path).resolve()
+                if not resolved.is_relative_to(outputs) or not resolved.is_file():
+                    raise ValueError('ファイルが見つかりません。')
+                return resolved
+        return None
 
     async def call(self, chat, name, args):
         if name=='export_review_report':return await export_review(self,chat,args)
@@ -99,7 +137,7 @@ class Production:
         if name=='record_story_check':return await record_story(self,chat,args)
         if name=='preview_continuity':
             kind=args.get('kind','mv')
-            project=await self.http('GET',f'/api/{kind}/{quote(args["project_id"],safe="")}')
+            project=await self.project(args['project_id'],kind)
             indices=[s['index'] for s in project.get('scenes',[]) if args['index']<=s['index']<args['index']+args.get('count',4)]
             if len(indices)<2:raise ValueError('比較対象の隣接シーンが2つ以上必要です。')
             return await self.mcp.call('preview_scenes',{'project_id':args['project_id'],'kind':kind,'scenes':indices,'frames':4})
@@ -114,15 +152,16 @@ class Production:
             return {'saved':True,**args,'scope':'隣接シーンの抜き出しフレーム比較。動作・音声の連続性と全体の物語展開は未判定。'}
         if name=='compare_character':return await preview_character(self,args)
         if name=='estimate_production':
-            project=await self.http('GET',f'/api/{args.get("kind","mv")}/{quote(args["reference_project_id"],safe="")}')
+            project=await self.project(args['reference_project_id'],args.get('kind','mv'))
             return estimate(self.config,project,args)
         if name=='check_resources':return capacity(self.config)
-        if name=='inspect_video':return await inspect_media(self.config,args['media_id'])
+        if name=='inspect_video':return await inspect_media(self,args['media_id'])
         if name=='finish_video':return await self.finishing.start(chat,args)
         if name=='get_export_job':return self.finishing.status(args['job_id'],chat)
         if name == 'update_production':
             data = self.store.production(chat)
-            data.update(args['changes'])
+            changes = {k:v for k,v in args['changes'].items() if not is_record_key(k)}
+            data.update(changes)
             self.store.save_production(chat,data)
             return data
         if name == 'record_scene_check':
@@ -140,27 +179,27 @@ class Production:
                 'reference_ids':[args['image_id']],'seconds':5,'resolution':dimensions[args.get('aspect','16:9')],
                 'style':args.get('style','none'),'wait':False, **({'seed':args['seed']} if 'seed' in args else {})})
         if name == 'describe_character':
-            return await self.http('POST','/api/mv/describe/image',{'image_id':args['image_id']})
+            return await self.mcp_json('describe_image',{'image_id':args['image_id']})
         if name == 'analyze_materials':
             data = {}
-            for key,path,field in [('image_id','/api/mv/describe/image','character'),('song_id','/api/mv/describe/song','song')]:
-                if args.get(key):
-                    data[field] = await self.http('POST',path,{key:args[key]})
+            if args.get('image_id'):
+                data['character'] = await self.mcp_json('describe_image',{'image_id':args['image_id']})
+            if args.get('song_id'):
+                data['song'] = await self.mcp_json('listen_song',{'song_id':args['song_id'],'listen':False})
             return data
         if name == 'prepare_edit':
             state = {'clips':args['clips'],'audio':{'mode':args.get('audio_mode','original'),
                 'song_id':args.get('song_id'),'song_db':args.get('song_db',-12)}}
-            return await self.http('POST','/api/edit',{'name':args['name'],'state':state})
+            return await self.mcp_json('create_edit',{'name':args['name'],'state':state})
         if name == 'get_edit':
-            return await self.http('GET',f'/api/edit/{quote(args["edit_id"],safe="")}')
+            return await self.mcp_json('get_edit',{'edit_id':args['edit_id']})
         if name == 'export_edit':
-            return await self.http('POST',f'/api/edit/{quote(args["edit_id"],safe="")}/export',{})
+            return await self.mcp_json('export_edit',{'edit_id':args['edit_id']})
         if name == 'upscale_media':
-            data = await self.http('POST',f'/api/gallery/{quote(args["media_id"],safe="")}/upscale',{'scale':args['scale'],'method':'auto'})
-            return {**data,'job_id':data['id'],'status':'queued'}
+            return await self.mcp_json('upscale_media',{'media_id':args['media_id'],'scale':args['scale'],'method':'auto'})
         if name == 'recover_project':
             kind=args.get('kind','mv')
-            data=await self.http('GET',f'/api/{kind}/{quote(args["project_id"],safe="")}')
+            data=await self.project(args['project_id'],kind)
             if data.get('state')!='failed':
                 raise ValueError('失敗状態ではありません。再実行せず現在の状態を維持します。')
             failed=[s for s in data.get('scenes',[]) if s.get('status')=='failed']
@@ -168,16 +207,3 @@ class Production:
                 raise ValueError('再実行できる失敗シーンがありません。原因を確認してください。')
             return await self.mcp.call('retry_scene',{'project_id':args['project_id'],'kind':kind,'index':failed[0]['index'],'render':True})
         raise ValueError('未対応の制作操作です。')
-
-    async def http(self, method, path, data=None):
-        try:
-            async with httpx.AsyncClient(base_url=self.config.studio_url,timeout=180,trust_env=False) as client:
-                r = await client.request(method,path,json=data)
-            if not r.is_success:
-                raise RuntimeError(f'Studio HTTP {r.status_code}。実行済みか状態を確認してください。')
-            try:
-                return r.json()
-            except ValueError:
-                raise RuntimeError('Studioの応答形式を確認できません。操作済みの可能性があるため、再実行せず状態を確認してください。') from None
-        except httpx.HTTPError:
-            raise RuntimeError('Studioへの操作結果が不明です。再実行せず状態を確認してください。') from None

@@ -353,7 +353,7 @@ def agent_installed(cfg: Settings = None) -> bool:
 
 
 def agent_tools_mode(cfg: Settings) -> str:
-    """LLM に出すツールの数。[agent] tools = auto なら、同梱 LLM が 26B A4B のとき全部、それ以外(縮退)は制作に要る 18 個
+    """LLM に出すツールの数。[agent] tools = auto なら、同梱 LLM が 26B A4B のとき全部、それ以外(縮退)は制作に要る 24 個
     (2026-12-03 の実測: 43 個だと E4B は create_music_video を本文に書くだけで呼ばない)。自分の LLM(provider = openai)なら全部。"""
     mode = str(cfg.agent.get("tools") or "auto").strip().lower()
     if mode in ("full", "core"):

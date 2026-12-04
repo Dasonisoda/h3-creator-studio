@@ -92,6 +92,9 @@ Windows(PowerShell):
 | `select_scene_take` | 保存済みテイクを採用する。全シーンが揃っていれば再結合する。テイクの再生成は不要 |
 | `control_project` | 一時停止・再開・中止・結合し直す |
 | `check_character` | 参照人物画像と各シーンのコマの顔を、顔の埋め込み(insightface)で照合する。シーンごとに sim_max と same / different / uncertain / no_face / no_reference_face。人物の同一性はこれを根拠に(エージェントの目は当てにならない)。`setup --only facecheck` が要る |
+| `describe_image` | ギャラリーの画像を MV の人物として説明する(外見・衣装・画風と、確かな事実)。管理役の同梱 LLM が見る |
+| `upscale_media` | 完成した画像・動画を 2 倍 / 4 倍に拡大する(ジョブを返す) |
+| `create_edit` / `get_edit` / `export_edit` | 低水準: 編集タブの簡単な編集(クリップの並びと音)を作る・見る・1 本に書き出す。内蔵の制作エージェントの仕上げが使う |
 
 指示の例: 「ギャラリーの最新の曲と、カフェの女性の画像で 16:9 の MV を作って。できたら 3 番目のシーンだけ、カメラをもっとゆっくりにしてやり直して」
 

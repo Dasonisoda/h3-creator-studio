@@ -167,7 +167,7 @@ const PATTERNS = [
   [/^(.*) をStudioへ取り込み中…$/, 'Importing $1 into the Studio…'],
   [/^([↗↳]) (.+) · (実行|結果)$/, (m, a, n, k) => `${a} ${n === '進捗監視' ? 'progress' : n} · ${k === '実行' ? 'run' : 'result'}`],
   [/^指示: ([\s\S]*)$/, 'Prompt: $1'], [/^最新の依頼: ([\s\S]*)$/, 'Latest request: $1'],
-  [/^決定: ([\s\S]*)$/, 'Decided: $1'], [/^避けること: ([\s\S]*)$/, 'Avoid: $1'], [/^前回の問題: ([\s\S]*)$/, 'Last problem: $1'], [/^修正案: ([\s\S]*)$/, 'Suggested fix: $1'],
+  [/^依頼: ([\s\S]*)$/, 'Request: $1'], [/^決定: ([\s\S]*)$/, 'Decided: $1'], [/^避けること: ([\s\S]*)$/, 'Avoid: $1'], [/^前回の問題: ([\s\S]*)$/, 'Last problem: $1'], [/^修正案: ([\s\S]*)$/, 'Suggested fix: $1'],
   [/^(曲|画像): ([\s\S]*)$/, (m, k, v) => `${k === '曲' ? 'Song' : 'Image'}: ${v}`],
   [/^(世界観|画面比率|画質|秒数|曲の長さ|対象シーン|目的|人物|次の作業): ([\s\S]*)$/, (m, k, v) => `${DETAIL_EN[k]}: ${v}`],
   [/^(生成|制作) · (.*)$/, (m, k, v) => `${k === '生成' ? 'Generation' : 'Production'} · ${v === '不明' ? 'unknown' : v}`],

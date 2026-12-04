@@ -6,8 +6,8 @@ from test_agent import config,setup
 
 async def test_requires_visible_evidence_and_preserves_unknown(config,monkeypatch):
     agent,store,*_,chat=setup(config)
-    async def http(*args):return {'state':'completed','scenes':[{'index':1},{'index':2}]}
-    monkeypatch.setattr(agent.production,'http',http)
+    async def project(*args,**kw):return {'state':'completed','scenes':[{'index':1},{'index':2}]}
+    monkeypatch.setattr(agent.production,'project',project)
     args={'project_id':'p','requirement':'窓辺の人物','verdict':'confirmed','scene_indices':[1],'reason':'窓と人物が見える'}
     with pytest.raises(ValueError):await agent.production.call(chat,'record_story_check',args)
     store.scene_evidence(chat,'p','mv',1,True)
@@ -27,8 +27,8 @@ async def test_requires_visible_evidence_and_preserves_unknown(config,monkeypatc
 
 async def test_unfinished_project_cannot_be_declared_missing(config,monkeypatch):
     agent,store,*_,chat=setup(config)
-    async def http(*args):return {'state':'generating','scenes':[{'index':1}]}
-    monkeypatch.setattr(agent.production,'http',http)
+    async def project(*args,**kw):return {'state':'generating','scenes':[{'index':1}]}
+    monkeypatch.setattr(agent.production,'project',project)
     store.scene_evidence(chat,'p','mv',1,True)
     with pytest.raises(ValueError):await agent.production.call(chat,'record_story_check',{
         'project_id':'p','requirement':'花束','verdict':'not_observed','scene_indices':[],'reason':'見えない'})

@@ -5,9 +5,7 @@ import asyncio
 import json
 import shutil
 from pathlib import Path
-from urllib.parse import unquote
 
-import httpx
 from .store import uid
 
 
@@ -27,22 +25,17 @@ def srt_text(cues):
 
 
 class Finishing:
-    def __init__(self,config,store):
-        self.config,self.store=config,store
+    def __init__(self,config,store,production=None):
+        self.config,self.store,self.production=config,store,production
         self.tasks={}
 
     async def start(self,chat,args):
         if not shutil.which('ffmpeg'): raise ValueError('ffmpegが必要です。')
-        async with httpx.AsyncClient(base_url=self.config.studio_url,trust_env=False,timeout=30) as c:
-            r=await c.get('/api/gallery',params={'kind':'video','limit':2000})
-            r.raise_for_status()
-            record=next((x for x in r.json() if x['id']==args['media_id']),None)
-        if not record: raise ValueError('仕上げ対象の動画がギャラリーに見つかりません。')
-        relative=record.get('url','').split('?',1)[0]
-        if not relative.startswith('/outputs/'): raise ValueError('動画の場所を確認できません。')
-        outputs=(self.config.studio_root/'outputs').resolve()
-        source=(outputs/unquote(relative[len('/outputs/'):])).resolve()
-        if not source.is_relative_to(outputs) or not source.is_file(): raise ValueError('元動画が見つかりません。')
+        try:
+            source=await self.production.media_file(args['media_id'],'video')
+        except ValueError as exc:
+            raise ValueError('元動画の'+str(exc)) from None
+        if source is None: raise ValueError('仕上げ対象の動画がギャラリーに見つかりません。')
         captions=srt_text(args.get('subtitles',[]))
         duration=record.get('duration_s') or record.get('duration')
         if duration and any(x['end']>float(duration)+0.05 for x in args.get('subtitles',[])):
@@ -87,14 +80,12 @@ class Finishing:
             _,error=await asyncio.wait_for(process.communicate(),timeout=900)
             if process.returncode:
                 raise RuntimeError('ffmpegで仕上げに失敗しました。字幕フィルター・入力形式を確認してください。')
-            async with httpx.AsyncClient(base_url=self.config.studio_url,timeout=180,trust_env=False) as c:
-                with output.open('rb') as f:
-                    r=await c.post('/api/uploads',files={'files':(f'finished_{job}.mp4',f,'video/mp4')})
-                if not r.is_success: raise RuntimeError('書き出しはできましたがStudioへの登録結果は未確認です。再実行せず状態を確認してください。')
-                record=r.json()[0]
-            relative=record['url'].split('?',1)[0]
-            if not relative.startswith('/outputs/'): raise RuntimeError('Studioの出力先を確認できません。')
-            final=self.config.studio_root/'outputs'/relative[len('/outputs/'):]
+            try:
+                record=await self.production.mcp_json('upload_media',{'path':str(output)})
+            except RuntimeError:
+                raise RuntimeError('書き出しはできましたがStudioへの登録結果は未確認です。再実行せず状態を確認してください。') from None
+            if not record.get('file'): raise RuntimeError('Studioの出力先を確認できません。')
+            final=Path(record['file'])
             self.save(job,{'job_id':job,'status':'completed','message':'字幕・画角の仕上げが完了しました',
                 'outputs':[{'id':record['id'],'file':str(final),'filename':record.get('filename'),'duration_s':record.get('duration_s')}]})
         except asyncio.CancelledError:

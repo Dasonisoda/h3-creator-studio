@@ -198,7 +198,12 @@ function renderState() {
     if (activity.status === 'thinking' && activity.reasoning) text += L(` · 思考 ${activity.reasoning}字`, ` · thought ${activity.reasoning} chars`);
     if (activity.status === 'thinking' && secs >= 45 && activity.waiting) text += L(' · 生成中は LLM が CPU で動くので遅くなります', ' · the LLM runs on the CPU while generating, so it is slower');
   }
+  // Studio 側で生成が走っている間(会話は待機中でも監視が動いている)は、小さな回る印で知らせる(2026-12-04)
+  const generating = activity.status === 'idle' && activity.waiting;
+  if (generating) text = L('Studio で生成中', 'Studio is generating');
   $('#state').textContent = text;
+  $('#state').classList.toggle('busy', generating || activity.status === 'thinking' || activity.status === 'running');
+  if (generating) $('#state').prepend(el('span', 'spinner'));
 }
 setInterval(renderState, 1000);
 
@@ -304,7 +309,7 @@ async function refresh() {
     for (const w of chat.watches) {
       const status = w.data.status || w.data.state || '不明';
       const box = el('div', 'watch'); box.append(el('strong', '', (w.type === 'job' ? '生成' : '制作') + ' · ' + status), raw('span', '', w.id), el('span', '', w.data.message || ''));
-      if (w.active) box.append(el('span', 'small', '15秒ごとに確認中'));
+      if (w.active) { const s = el('span', 'small busy'); s.append(el('span', 'spinner'), document.createTextNode(t('15秒ごとに確認中'))); box.append(s); }
       $('#watches').append(box);
     }
   }
@@ -397,12 +402,16 @@ function renderProduction(chat) {
   const root = $('#production-content'); root.replaceChildren();
   const p = chat.production || {};
   const stage = {planning:'企画',trial:'試作',production:'本制作',review:'確認',revision:'部分修正',finished:'完成'};
+  // 記録(コードが事実から書く): 段階・依頼の原文・素材・前回の問題。要約(LLM が書く): 目的・世界観・人物・決定・次の作業。
+  root.append(el('h4','memo-heading',L('記録','Record')));
   root.append(raw('div','',`${t(stage[p.stage] || '企画')} · ${p.aspect || '16:9'} · ${p.quality || 'fast'} · ${t(p.workflow === 'full' ? '本制作から' : '短い試作から')}`));
-  for (const [k,label] of [['purpose','目的'],['concept','世界観'],['character','人物'],['next_action','次の作業']]) if (p[k]) root.append(raw('p','',`${t(label)}: ${p[k]}`));
+  for (const item of p.requests || []) root.append(raw('div','small', L('依頼: ','Request: ') + item));
+  for (const a of p.materials || []) root.append(raw('div','small',`${a.kind === 'audio' ? L('曲','Song') : L('画像','Image')}: ${a.name}`));
   if (p.last_error) root.append(raw('p','error',L('前回の問題: ','Last problem: ')+p.last_error));
+  root.append(el('h4','memo-heading',L('要約(LLM)','Summary (LLM)')));
+  for (const [k,label] of [['purpose','目的'],['concept','世界観'],['character','人物'],['next_action','次の作業']]) if (p[k]) root.append(raw('p','',`${t(label)}: ${p[k]}`));
   for (const item of p.decisions || []) root.append(raw('div','', L('決定: ','Decided: ') + item));
   for (const item of p.avoid || []) root.append(raw('div','', L('避けること: ','Avoid: ') + item));
-  for (const a of p.materials || []) root.append(raw('div','small',`${a.kind === 'audio' ? L('曲','Song') : L('画像','Image')}: ${a.name}`));
   const verdicts = {unchecked:'未確認',pass:'フレーム確認済み',revise:'要修正',uncertain:'判定保留'};
   for (const s of chat.scene_checks || []) {
     const card = el('div','scene-check');

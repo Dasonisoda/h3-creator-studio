@@ -198,6 +198,9 @@ def scene_finished(s: dict) -> bool:
 def project_view(p: dict, include_prompts: bool = False) -> dict:
     out = {"project_id": p.get("id"), "title": p.get("title"), "state": p.get("state"), "message": p.get("message"),
            "progress": p.get("progress"), "error": p.get("error")}
+    params = p.get("params") or {}
+    if isinstance(params, dict):
+        out["params"] = {k: params[k] for k in ("image_id", "song_id", "aspect", "quality", "lipsync", "style") if params.get(k) not in (None, "")}
     scenes = p.get("scenes")
     if isinstance(scenes, list):
         out["scenes"] = []
@@ -310,7 +313,7 @@ async def studio_status() -> dict:
 async def list_media(kind: str = "all", limit: int = 20) -> list:
     """List recent images, videos and songs in the studio's gallery (newest first). kind: "all", "image", "video" or "audio".
     Each item has an id (use it as song_id / image_id / reference), a local file path and the prompt or theme it was made with."""
-    recs = await client.call("GET", "/api/gallery", params={"kind": kind, "limit": max(1, min(int(limit), 200))})
+    recs = await client.call("GET", "/api/gallery", params={"kind": kind, "limit": max(1, min(int(limit), 2000))})
     return [media_view(r) for r in recs]
 
 
@@ -435,6 +438,69 @@ async def enhance_prompt(text: str, tab: str = "image", task: str = "t2va", refe
     return out
 
 
+# 動画 1 本の寸法。MV と同じ表(studio/mv.py SIZES)。画角 × 品質。
+VIDEO_SIZES = {
+    "16:9": {"low": (512, 288), "fast": (768, 448), "standard": (1024, 576), "high": (1344, 768)},
+    "9:16": {"low": (288, 512), "fast": (448, 768), "standard": (576, 1024), "high": (768, 1344)},
+    "1:1": {"low": (384, 384), "fast": (512, 512), "standard": (768, 768), "high": (960, 960)},
+    "4:5": {"low": (416, 512), "fast": (512, 640), "standard": (640, 800), "high": (768, 960)},
+    "5:4": {"low": (512, 416), "fast": (640, 512), "standard": (800, 640), "high": (960, 768)},
+}
+ASPECT_RATIOS = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0, "4:5": 0.8, "5:4": 1.25}
+
+
+def nearest_aspect(width: float, height: float) -> str:
+    ratio = width / height
+    return min(ASPECT_RATIOS, key=lambda a: abs(ASPECT_RATIOS[a] - ratio))
+
+
+async def _gpu_total_mib() -> Optional[int]:
+    try:
+        s = await client.call("GET", "/api/status")
+        return int(((s.get("gpu") or {}).get("total_mib")) or 0) or None
+    except (StudioError, TypeError, ValueError):
+        return None
+
+
+def video_quality_for(total_mib: Optional[int]) -> tuple[str, str]:
+    """(指定が無いときの品質, 指定があっても超えない品質)。VRAM 24GB 以上なら standard / high、それ未満は fast / standard。
+    2026-12-05: LLM が参照画像の寸法(1920x1088)をそのまま渡し、48GB の GPU でも 5 秒に 414 秒かかった。8-12GB では実用にならない。"""
+    if total_mib and total_mib >= 24000:
+        return "standard", "high"
+    return "fast", "standard"
+
+
+async def _image_record(image_id: str) -> Optional[dict]:
+    try:
+        recs = await client.call("GET", "/api/gallery", params={"kind": "image", "limit": 2000})
+    except StudioError:
+        return None
+    return next((r for r in recs if r.get("id") == image_id), None)
+
+
+async def pick_video_resolution(resolution: Optional[str], image_ids: list) -> tuple[Optional[str], str]:
+    """動画 1 本の寸法を決める。指定が無ければ、画像(最初のコマ・参照)の縦横比と GPU の VRAM から。指定があっても VRAM の上限を超えたら
+    同じ画角で縮める。戻り値は (寸法, 知らせ)。寸法が None なら指定しない(エンジンの既定)。"""
+    total = await _gpu_total_mib()
+    default_q, max_q = video_quality_for(total)
+    if resolution:
+        try:
+            w, h = (int(x) for x in str(resolution).lower().split("x"))
+        except ValueError:
+            return resolution, ""
+        aspect = nearest_aspect(w, h)
+        cap = VIDEO_SIZES[aspect][max_q]
+        if w * h > cap[0] * cap[1]:
+            return f"{cap[0]}x{cap[1]}", f"resolution {w}x{h} was reduced to {cap[0]}x{cap[1]} (the largest size this GPU handles in reasonable time)"
+        return resolution, ""
+    for image_id in image_ids:
+        rec = await _image_record(image_id) if image_id else None
+        if rec and rec.get("width") and rec.get("height"):
+            w, h = VIDEO_SIZES[nearest_aspect(rec["width"], rec["height"])][default_q]
+            return f"{w}x{h}", ""
+    return None, ""
+
+
 async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, resolution: Optional[str] = None,
                          reference_ids: Optional[list[str]] = None, first_image_id: Optional[str] = None,
                          last_image_id: Optional[str] = None, vocal_lock: bool = False, seed: Optional[int] = None,
@@ -443,13 +509,18 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
     "t2va" from text; "fl2va" from a first and/or last frame (first_image_id / last_image_id, gallery image ids);
     "ref2va" from references (reference_ids: gallery images, videos and audio, up to 9 / 3 / 3; in the prompt write
     <Picture 1>, <Video 1>, <Audio 1> ... numbered per kind in the order given). vocal_lock (ref2va with audio) keeps that
-    audio as the clip's sound and syncs the mouth; seconds=0 then follows the audio's length. resolution like "768x768",
-    "1344x768" or "768x1344" (ref2va: omit to follow the reference). For a better prompt, run enhance_prompt tab="video"
+    audio as the clip's sound and syncs the mouth; seconds=0 then follows the audio's length. resolution: normally omit it; the
+    studio picks a size from the first/reference image's aspect and this GPU's VRAM (for example 1024x576 or 768x448), and a
+    requested size larger than the GPU handles in reasonable time is reduced. Give one only when the user asks for a shape. For a better prompt, run enhance_prompt tab="video"
     first. With wait=true it returns the job (JSON) and 4 frames of the clip to look at. Slow on small GPUs."""
     mode = str(mode or "").strip().lower()
     if mode not in VIDEO_MODES:
         raise StudioError(f"mode must be one of {list(VIDEO_MODES)}")
     params: dict = {"prompt": prompt, "seconds": seconds, "style": style}
+    # 2026-12-04: 画角を指定しないと正方形(768x768)になり、横長の最初のコマが縦に伸びた。2026-12-05: 参照画像の寸法をそのまま渡すと遅すぎる。
+    # 画像の縦横比と GPU の VRAM から寸法を決め、大きすぎる指定は縮める
+    images = [first_image_id, last_image_id] if mode == "fl2va" else list(reference_ids or []) if mode == "ref2va" else []
+    resolution, note = await pick_video_resolution(resolution, [i for i in images if i])
     if resolution:
         params["resolution"] = resolution
     if seed is not None:
@@ -459,16 +530,51 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
     if mode == "ref2va":
         params.update(references=list(reference_ids or []), vocal_lock=bool(vocal_lock))
     job = await client.call("POST", "/api/jobs", json={"tab": "video", "kind": f"h3.{mode}", "params": params})
-    return await _wait_job(job["id"], timeout_s if wait else 0)
+    out = await _wait_job(job["id"], timeout_s if wait else 0)
+    if note:
+        out = [note] + list(out)
+    return out
 
 
-async def listen_song(song_id: str) -> dict:
+async def listen_song(song_id: str, listen: bool = True) -> dict:
     """Have the studio's LLM listen to a song (two 30-second excerpts) and report what it hears: language, genre, mood,
     instruments, vocal and tempo (it does not transcribe lyrics), plus a short description of the song's world. Use it to
     check a generated song before using it (for example that it has vocals and the requested genre). Runs on the CPU
-    (20-60 s); the first use downloads the LLM's audio part (about 0.56GB)."""
-    r = await client.call("POST", "/api/mv/describe/song", json={"song_id": song_id, "listen": True}, timeout=600.0)
+    (20-60 s); the first use downloads the LLM's audio part (about 0.56GB). listen=false skips the listening and describes
+    the song from its title, lyrics and tags only (fast)."""
+    r = await client.call("POST", "/api/mv/describe/song", json={"song_id": song_id, "listen": bool(listen)}, timeout=600.0)
     return {"heard": r.get("listen"), "description": r.get("text")}
+
+
+async def describe_image(image_id: str) -> dict:
+    """Have the studio's LLM describe a gallery image as a music-video character: appearance, clothing, art style, and the
+    facts it is sure of (for the character field of create_music_video). Returns {"text": ..., "facts": {...}}."""
+    r = await client.call("POST", "/api/mv/describe/image", json={"image_id": image_id}, timeout=600.0)
+    return {"text": r.get("text"), "facts": r.get("facts")}
+
+
+async def upscale_media(media_id: str, scale: int = 2, method: str = "auto") -> dict:
+    """Upscale a finished image or video in the gallery (scale 2 or 4; method "auto" picks the installed upscaler). Returns the
+    job (JSON); follow it with get_job. The result is added to the gallery as a new item."""
+    r = await client.call("POST", f"/api/gallery/{media_id}/upscale", json={"scale": int(scale), "method": method}, timeout=120.0)
+    return {**job_view(r), "job_id": r.get("id") or r.get("job_id"), "status": r.get("status") or "queued"}
+
+
+async def create_edit(name: str, state: dict) -> dict:
+    """Low-level: create a simple edit project (clips in order + audio) in the studio's edit tab from a state dict
+    {"clips": [...], "audio": {"mode": ..., "song_id": ..., "song_db": ...}}. Used by the creator agent's finishing step;
+    get_edit shows it, export_edit renders it to one video."""
+    return await client.call("POST", "/api/edit", json={"name": name, "state": state}, timeout=120.0)
+
+
+async def get_edit(edit_id: str) -> dict:
+    """Low-level: show an edit project (clips, audio, output)."""
+    return await client.call("GET", f"/api/edit/{edit_id}")
+
+
+async def export_edit(edit_id: str) -> dict:
+    """Low-level: render an edit project to one video (returns the job; follow it with get_job)."""
+    return await client.call("POST", f"/api/edit/{edit_id}/export", json={}, timeout=120.0)
 
 
 async def create_music_video(song_id: str, image_id: str, character: str = "", concept: str = "", aspect: str = "16:9",
@@ -491,10 +597,12 @@ async def create_music_video(song_id: str, image_id: str, character: str = "", c
 async def create_short_video(story: str = "", narration: str = "", song_id: str = "", images: Optional[list[dict]] = None,
                              aspect: str = "9:16", quality: str = "fast", length_s: Optional[float] = None, subtitles: bool = True,
                              style: str = "none", final_audio: str = "auto", ignore_face_check: bool = False) -> dict:
-    """Start a short story video. story: what happens (any language). narration: words to be spoken by text-to-speech (the
+    """Start a short story video of 30 seconds or more (length_s 30-3600). For ONE clip of 5-15 seconds, use generate_video
+    instead (mode "ref2va" with reference_ids=[the image] and <Picture 1> in the prompt, or "fl2va" with first_image_id).
+    story: what happens (any language). narration: words to be spoken by text-to-speech (the
     person image, if any, lip-syncs them; without a person it becomes an off-screen voice-over). song_id: background music.
     images: up to 4 items like {"id": "<gallery image id>", "role": "person" | "scenery", "description": "optional"}
-    (one person at most). length_s: length when there is neither song nor narration (30 s or more). subtitles burns the
+    (one person at most). length_s: length when there is neither song nor narration (30-3600 s; never below 30). subtitles burns the
     narration in as captions. A "person" image with no detectable face is refused (409) unless ignore_face_check=true (see
     create_music_video). Returns the project; follow it with wait_for_project."""
     body = {"story": story, "narration": narration, "song_id": song_id, "images": images or [], "aspect": aspect,
@@ -699,7 +807,7 @@ async def check_character(project_id: str, kind: str = "mv", scenes: Optional[li
 
 
 TOOLS = (studio_status, list_media, upload_media, delete_media, enhance_prompt, generate_image, generate_video, generate_music,
-         list_speakers, generate_speech, get_job, cancel_job, listen_song,
+         list_speakers, generate_speech, get_job, cancel_job, listen_song, describe_image, upscale_media, create_edit, get_edit, export_edit,
          create_music_video, create_short_video, list_projects, get_project, wait_for_project, preview_scenes, retry_scene,
          list_scene_takes, select_scene_take, control_project, check_character)
 

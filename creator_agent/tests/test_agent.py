@@ -339,6 +339,8 @@ def test_mentions_tool_detects_tool_names_in_prose():
     assert not mentions_tool("my_retry_scene_helper", schemas)        # 別の識別子の一部は数えない
     assert mentions_tool("承知いたしました。「桜の木」の画像を生成します。\n生成を開始します。", schemas)     # 操作の宣言だけで呼ばない
     assert mentions_tool("シーン 4 をやり直します。", schemas)
+    assert mentions_tool("まず、ジョブ ffc8c7fa6643 の現在の実行ステータスを確認します。", schemas)
+    assert not mentions_tool("完成したらギャラリーで確認してください。", schemas)
 
 
 async def test_auto_mode_runs_without_approval_and_leaves_a_notice(config):
@@ -441,6 +443,19 @@ async def test_narrated_generation_is_forced_into_a_call(config):
     await agent.tasks[chat]
     assert [n for n, _ in mcp.calls] == ["generate_image"]
     assert len(llm.requests) >= 2 and llm.requests[1][-1]["role"] == "user" and "実行されません" in llm.requests[1][-1]["content"]
+    store.db.close()
+
+
+async def test_narration_is_nudged_again_after_a_real_call(config):
+    """「確認します」→ 言い直し → get_job → 「生成を開始します」(また書くだけ)でも、もう一度言い直して呼ばせる(2026-12-04 の実例)。"""
+    check = {"role": "assistant", "content": "まず、ジョブ job-1 の現在の実行ステータスを確認します。"}
+    start = {"role": "assistant", "content": "画像ID 3ef6 が確認できました。generate_video で動画を作ります。\n\n生成を開始します。"}
+    agent, store, mcp, llm, chat = setup(config, check, call("get_job", {"job_id": "job-1"}), start, call("generate_image", {"prompt": "a town"}))
+    store.set_auto(chat, True)
+    agent.submit(chat, "この街を人が歩く5秒の動画を作成")
+    await agent.tasks[chat]
+    assert [n for n, _ in mcp.calls] == ["get_job", "generate_image"]
+    assert len(llm.requests) == 4          # 本文 → 言い直し → 本文 → 言い直し(MockLLM は messages を参照で持つので末尾の比較はしない)
     store.db.close()
 
 

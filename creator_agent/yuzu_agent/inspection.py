@@ -6,9 +6,7 @@ import json
 import math
 import re
 import shutil
-from urllib.parse import unquote
 
-import httpx
 
 
 def intervals(log, name, duration):
@@ -77,18 +75,11 @@ async def inspect_file(source):
                  '顔・衣装の一貫性、自然な動き、ちらつき、歌詞・口の同期は未判定。'}
 
 
-async def inspect_media(config, media_id):
-    async with httpx.AsyncClient(base_url=config.studio_url, timeout=30, trust_env=False) as client:
-        response = await client.get('/api/gallery', params={'kind': 'video', 'limit': 2000})
-        response.raise_for_status()
-        record = next((x for x in response.json() if x['id'] == media_id), None)
-    if not record:
+async def inspect_media(production, media_id):
+    try:
+        source = await production.media_file(media_id, 'video')
+    except ValueError as exc:
+        raise ValueError('検査対象の動画の' + str(exc)) from None
+    if source is None:
         raise ValueError('検査対象の動画がギャラリーに見つかりません。')
-    relative = record.get('url', '').split('?', 1)[0]
-    if not relative.startswith('/outputs/'):
-        raise ValueError('動画の場所を確認できません。')
-    outputs = (config.studio_root / 'outputs').resolve()
-    source = (outputs / unquote(relative[len('/outputs/'):])).resolve()
-    if not source.is_relative_to(outputs) or not source.is_file():
-        raise ValueError('検査対象の動画が見つかりません。')
     return {'media_id': media_id, **await inspect_file(source)}

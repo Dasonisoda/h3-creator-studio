@@ -4,8 +4,9 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.5.0(2026-12-04 JST)** — 制作エージェントを管理役に同梱(`creator_agent/`)。別リポジトリ・固定コミット・別の Python 環境が無くなり、`git pull` → `setup` だけで更新できる。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
+**最新版: v2.5.1(2026-12-05 JST)** — 制作エージェントは Studio を MCP のツールだけで操作する(内蔵だけの抜け道を廃止、ツール 29 個)。制作メモを「記録」(事実からコードが書く)と「要約(LLM)」に分けた。縮退時のツールを 24 個に、動画 1 本の寸法は画像の縦横比と VRAM から自動で決める。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.5.1**(2026-12-05): 縮退(E4B / 12B)の実走で穴を埋めた: LLM へ出すツール 18 → 24 個(`generate_video` / `generate_trial` / `recover_project` / `cancel_job` / `get_job` / `list_projects`)、ジョブ ID を画像 ID に読み替え、「確認します」も言い直し、新しい依頼で前回の問題を消す、動画 1 本の寸法を画像の縦横比と VRAM から決めて大きすぎる指定は縮める、生成中の回る印。制作エージェントが Studio に行く道を **MCP のツールだけ** にした(外部の AI と同じ口。内蔵だけが使えた HTTP の抜け道を廃止。MCP に `describe_image` / `upscale_media` / `create_edit` / `get_edit` / `export_edit` を追加して 29 個、`get_project` に設定、`listen_song` に `listen=false`)。残る HTTP は同梱 LLM を起こす `/api/llm/ensure` の 1 本。制作メモを **記録**(段階・依頼の原文・素材・前回の問題。コードが事実から書く)と **要約(LLM)** に分け、LLM は記録を書けない。
 - **v2.5.0**(2026-12-04): **制作エージェントを管理役に同梱**(`creator_agent/`、履歴ごと取り込み。github.com/animede/yuzu-creator-agent は凍結)。別リポジトリの固定コミット、別の Python 環境(80MB)、`mcp` の別導入が無くなり、Windows でも `git pull` → `setup --no-models` だけで更新できる。使うかどうかは `[components.agent] enabled`(setup の質問が書く。追加のダウンロードは無い)、設定の上書きは `studio.local.toml` の `[agent]`(エージェントの `config.toml` は管理役が起動のたびに書く)。v2.4 までの `components/agent` の設定は setup が写す
 - **v2.4.4**(2026-12-04): 同梱 LLM の文脈長の既定を 16384 → **32768**(Gemma 4 は窓つきの注意なので VRAM は E4B +0.27GB、26B A4B +0.34GB。26B は固定部分だけで約 1 万トークンあり、16k では履歴が 6k しか残らなかった)。会話が長くなって古いやりとりを LLM に渡さなくなったら、エージェントが一度だけ知らせ、新しい会話を勧める
 - **v2.4.3**(2026-12-04): 制作エージェントの位置づけを整理。**基準の LLM は Gemma 4 26B A4B**、RAM 30GB 未満の PC では E4B(12B)で縮退(判定は参考扱い、確認の記録は粗い)。画面は「言葉で頼めて、結果が見える」までに絞り、「もう 1 枚」「参照に使う」「テイク比較」のボタンは言葉を入力欄に入れるだけ(送るのはあなた、作るのは LLM)。setup は縮退になる PC でその旨を表示

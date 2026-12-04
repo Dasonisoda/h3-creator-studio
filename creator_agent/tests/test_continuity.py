@@ -22,8 +22,8 @@ async def test_requires_both_latest_scenes_and_invalidates_neighbors(config):
 
 async def test_preview_is_bounded_and_uses_real_scene_indices(config,monkeypatch):
     agent,store,mcp,_,chat=setup(config)
-    async def http(*args):return {'scenes':[{'index':i} for i in range(1,9)]}
-    monkeypatch.setattr(agent.production,'http',http)
+    async def project(*args,**kw):return {'scenes':[{'index':i} for i in range(1,9)]}
+    monkeypatch.setattr(agent.production,'project',project)
     await agent.production.call(chat,'preview_continuity',{'project_id':'p','index':4})
     assert mcp.calls[-1]==('preview_scenes',{'project_id':'p','kind':'mv','scenes':[4,5,6,7],'frames':4})
     with pytest.raises(ValueError):

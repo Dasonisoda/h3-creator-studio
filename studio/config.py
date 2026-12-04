@@ -41,7 +41,7 @@ LLM_DEFAULTS = {"port": 8701, "gpu": "auto", "gguf": "", "mmproj": "", "llama_se
 UPSCALE_DEFAULTS = {"tools_dir": "components/upscale", "max_edge": 3840, "rtxvsr_quality": "ULTRA"}
 # 制作エージェント(creator_agent/)の設定の上書き。既定は管理役の同梱 LLM を共有する。provider = "openai" で自分の LLM(base_url / model / api_key_file)
 AGENT_DEFAULTS = {"provider": "studio", "base_url": "", "model": "", "api_key_file": "",
-                  "tools": "auto",             # auto = 同梱 LLM が 26B A4B なら全部、それ以外(縮退)は制作に要る 18 個 / "full" / "core"
+                  "tools": "auto",             # auto = 同梱 LLM が 26B A4B なら全部、それ以外(縮退)は制作に要る 24 個 / "full" / "core"
                   "thinking": "auto", "vision_trust": "auto", "stream": True, "context_tokens": 0, "auto_approve": False,
                   "timeout_seconds": 600, "max_tokens": 8192, "retry_max_tokens": 16384}
 FACECHECK_DEFAULTS = {"tools_dir": "components/facecheck", "python": ""}     # 顔照合(studio/facecheck.py)。python は計算役の Python の上書き(絶対パス)

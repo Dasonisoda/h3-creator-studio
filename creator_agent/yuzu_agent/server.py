@@ -4,7 +4,6 @@ import asyncio
 import mimetypes
 import random
 import json
-import httpx
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -269,23 +268,27 @@ def create_app(config=None, mcp=None, llm=None):
             if not size:
                 raise HTTPException(422, "空のファイルは添付できません。")
             await file.seek(0)
+            # Studio へは MCP の upload_media で渡す(2026-12-04: 内蔵エージェントだけが使う HTTP の抜け道を無くす)。
+            # ブラウザから来たファイルを一度エージェントの data_dir に置き、その場所を Studio に読ませる。
+            inbox = config.data_dir / "inbox"
+            inbox.mkdir(parents=True, exist_ok=True)
+            staged = inbox / f"{uid()}-{name}"
+            with staged.open("wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    out.write(chunk)
             try:
-                async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
-                    response = await client.post(config.studio_url.rstrip('/') + '/api/uploads',
-                        files={"files": (name, file.file, mime)})
-                if not response.is_success:
-                    raise HTTPException(502, "Studioでファイルを読み込めませんでした。形式やファイルの破損を確認してください。")
-                rec = response.json()[0]
-                relative = rec.get("url", "").split("?", 1)[0]
-                asset = None
-                if relative.startswith("/outputs/"):
-                    asset = media.register(config.studio_root / "outputs" / relative[len('/outputs/'):], mime)
-                data = {"attachment_id": uid(), "media_id": rec["id"], "kind": rec["kind"], "name": name,
-                        "size": size, "asset": asset}
-                store.execute("INSERT INTO attachments VALUES (?,?,?)", (data["attachment_id"], chat, json.dumps(data, ensure_ascii=False)))
-                return data
-            except httpx.HTTPError:
-                raise HTTPException(502, "Studioに接続できません。取込結果は未確認のため、ギャラリーを確認してください。") from None
+                rec = await agent.production.mcp_json("upload_media", {"path": str(staged)})
+            except RuntimeError:
+                raise HTTPException(502, "Studioでファイルを読み込めませんでした。形式やファイルの破損、Studioの接続を確認してください。") from None
+            finally:
+                staged.unlink(missing_ok=True)
+            asset = None
+            if rec.get("file"):
+                asset = media.register(Path(rec["file"]), mime)
+            data = {"attachment_id": uid(), "media_id": rec["id"], "kind": rec["kind"], "name": name,
+                    "size": size, "asset": asset}
+            store.execute("INSERT INTO attachments VALUES (?,?,?)", (data["attachment_id"], chat, json.dumps(data, ensure_ascii=False)))
+            return data
         finally:
             await file.close()
 

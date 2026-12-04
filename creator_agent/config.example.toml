@@ -5,7 +5,7 @@
 # provider = "studio" なら、YUZU Creator Studio の同梱 LLM を使う(接続先・モデル名・キーは要らない。studio が起動して口を返す)。
 # それ以外は OpenAI 互換の chat/completions を直接指す。llama.cpp の llama-server なら http://127.0.0.1:<port>/v1(モデル名は /v1/models が返す id)
 provider = "openai"
-# tools = "core" なら、LLM に出すツールを制作に要る 18 個に絞る(E4B など小さいモデル向け。既定 "full" = 43 個)
+# tools = "core" なら、LLM に出すツールを制作に要る 24 個に絞る(E4B など小さいモデル向け。既定 "full" = 43 個)
 tools = "full"
 # context_tokens = LLM の文脈長(トークン)。書くと履歴をこれに収める(provider = "studio" では studio が返すので要らない。0 / 省略 = 大きい LLM)
 # context_tokens = 16384

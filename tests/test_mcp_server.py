@@ -70,7 +70,7 @@ class McpServerTest(unittest.TestCase):
         server = ms.build_server()
         tools = asyncio.run(server.list_tools())
         self.assertEqual([t.name for t in tools], [f.__name__ for f in ms.TOOLS])
-        self.assertEqual(len(tools), 24)
+        self.assertEqual(len(tools), 29)
         self.assertTrue(all(t.description for t in tools))
         self.assertIn("retry_scene", server.instructions)
         gen = next(t for t in tools if t.name == "generate_image")
@@ -132,7 +132,8 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual([json.loads(t) for t in out], [{"job_id": "j2", "status": "queued"}])      # wait=False は 1 回見るだけ
 
     def test_generate_video_modes(self):
-        self.use({("POST", "/api/jobs"): {"id": "v1"}, ("GET", "/api/jobs/v1"): {"id": "v1", "status": "queued"}})
+        self.use({("POST", "/api/jobs"): {"id": "v1"}, ("GET", "/api/jobs/v1"): {"id": "v1", "status": "queued"},
+                  ("GET", "/api/status"): {"gpu": {"total_mib": 48935}}, ("GET", "/api/gallery"): []})
         asyncio.run(ms.generate_video("A lighthouse at dawn", wait=False))
         asyncio.run(ms.generate_video("It ends at dusk", mode="fl2va", first_image_id="f1", seconds=8, resolution="1344x768", wait=False))
         asyncio.run(ms.generate_video("<Picture 1> sings with <Audio 1>", mode="REF2VA", reference_ids=["i1", "a1"], vocal_lock=True,
@@ -145,8 +146,30 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(posts[2]["kind"], "h3.ref2va")
         self.assertEqual(posts[2]["params"], {"prompt": "<Picture 1> sings with <Audio 1>", "seconds": 0, "style": "none", "seed": 3,
                                               "references": ["i1", "a1"], "vocal_lock": True})
-        r = self.run_tool("generate_video", {"prompt": "x", "mode": "i2v"})
-        self.assertIn("mode must be one of", r.content[0].text)
+
+    def test_video_resolution_follows_the_image_aspect_and_the_gpu(self):
+        gallery = [{"id": "wide", "kind": "image", "width": 1920, "height": 1024}, {"id": "tall", "kind": "image", "width": 512, "height": 896},
+                   {"id": "sq", "kind": "image", "width": 1000, "height": 900}]
+        gpu = {"gpu": {"total_mib": 48935}}
+        self.use({("POST", "/api/jobs"): {"id": "v1"}, ("GET", "/api/jobs/v1"): {"id": "v1", "status": "queued"}, ("GET", "/api/gallery"): gallery,
+                  ("GET", "/api/status"): lambda r: gpu})
+        def last():
+            return [c[2] for c in self.studio.calls if c[0] == "POST"][-1]["params"].get("resolution")
+        for image, expect in (("wide", "1024x576"), ("tall", "576x1024"), ("sq", "768x768")):
+            asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id=image, wait=False))
+            self.assertEqual(last(), expect, image)
+        asyncio.run(ms.generate_video("<Picture 1> walks", mode="ref2va", reference_ids=["a1", "wide"], wait=False))
+        self.assertEqual(last(), "1024x576")                                   # 参照でも画像の縦横比に合わせる
+        out = asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", resolution="1920x1088", wait=False))
+        self.assertEqual(last(), "1344x768")                                   # 大きすぎる指定は同じ画角で縮め、知らせる
+        self.assertIn("reduced to 1344x768", out[0])
+        gpu["gpu"]["total_mib"] = 12000
+        asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", wait=False))
+        self.assertEqual(last(), "768x448")                                    # 小さい GPU は fast
+        asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", resolution="1344x768", wait=False))
+        self.assertEqual(last(), "1024x576")
+        asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="missing", wait=False))
+        self.assertIsNone(last())
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg が要る")
     def test_finished_video_comes_back_as_frames(self):
@@ -226,7 +249,7 @@ class McpServerTest(unittest.TestCase):
         self.use({("POST", "/api/short/s1/scenes/3/retry"): {"id": "s1", "state": "running"},
                   ("POST", "/api/mv/p1/reassemble"): {"id": "p1", "state": "running"}})
         v = asyncio.run(ms.retry_scene("s1", 3, kind="short_video", direction="slower camera"))
-        self.assertEqual(v, {"project_id": "s1", "state": "running"})
+        self.assertEqual(v, {"project_id": "s1", "state": "running", "params": {}})
         self.assertEqual(self.studio.calls[0][2], {"direction": "slower camera", "prompt": None, "seed": None, "render": True})
         asyncio.run(ms.control_project("p1", " Reassemble "))
         self.assertEqual(self.studio.calls[1][:2], ("POST", "/api/mv/p1/reassemble"))
