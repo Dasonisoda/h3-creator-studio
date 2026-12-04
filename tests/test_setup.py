@@ -553,6 +553,24 @@ class UpscaleToolsTest(unittest.TestCase):
         self.assertEqual(S.split_upscale("facecheck,h3"), (["facecheck"], "h3"))      # 顔照合の道具も同じ経路
         self.assertEqual(S.split_upscale("agent"), (["agent"], ""))                 # 制作エージェントも同じ経路(setup_agent)
 
+    def test_recommend_llm_model_by_ram_and_vram(self):
+        self.assertEqual(S.recommend_llm_model(64, 97887)[0], "26b-a4b")        # RAM が大きければ 26B(VRAM は載せ方の級を変えるだけ)
+        self.assertEqual(S.recommend_llm_model(32, 6144)[0], "26b-a4b")
+        self.assertEqual(S.recommend_llm_model(24, 8188)[0], "12b")            # VRAM 8GB 級 + RAM 24GB → 12B
+        self.assertEqual(S.recommend_llm_model(16, 8188)[0], "e4b")            # RAM 16GB は E4B のまま
+        self.assertEqual(S.recommend_llm_model(24, 6144)[0], "e4b")            # VRAM 6GB 級は E4B
+        self.assertEqual(S.recommend_llm_model(None, None)[0], "e4b")          # 分からなければ小さいとみなす
+        self.assertIn("RAM", S.recommend_llm_model(24, 8188)[1])
+
+    def test_local_llm_model_written(self):
+        import tempfile
+        root = Path(tempfile.mkdtemp())
+        self.assertFalse(S.local_llm_model_written(root))
+        (root / "studio.local.toml").write_text('[llm]\ngpu = "off"\n', encoding="utf-8")
+        self.assertFalse(S.local_llm_model_written(root))
+        (root / "studio.local.toml").write_text('[llm]\nmodel = "e4b"\n', encoding="utf-8")
+        self.assertTrue(S.local_llm_model_written(root))
+
     def test_agent_config_text_points_at_the_studio(self):
         import tempfile
         from studio.config import load_settings

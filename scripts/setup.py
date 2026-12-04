@@ -89,7 +89,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "6ed6bdd92c2dfa991133310d11ca70db5fd5dd69"
+AGENT_COMMIT = "49bacd27664dd7b250bc403e44f2b7bd701ff3e2"
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
@@ -1795,6 +1795,38 @@ def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> b
     return setup_rtxvsr(cfg, accept_license)
 
 
+LLM_CHOICES = {"e4b": "Gemma 4 E4B(約 4.4GB)", "12b": "Gemma 4 12B(約 7.4GB)", "26b-a4b": "Gemma 4 26B A4B(約 12.5GB)"}
+LLM_DOWNLOAD = {"12b": "約 7.4GB(本体 7.2GB + 画像・音声を読む投影ファイル 0.16GB)", "26b-a4b": "約 12.5GB(本体 11.3GB + 投影ファイル 1.2GB)"}
+LLM_RAM_26B_GIB = 30          # 26B A4B: エキスパートを RAM に置くので RAM で決める(VRAM は載せ方の級を変えるだけ)
+LLM_RAM_12B_GIB = 23          # 12B Q4(7.2GB): 生成中は CPU で動き RAM を 8GB 近く使うので、H3 と同居できる RAM が要る
+LLM_VRAM_12B_MIB = 7500       # 12B は VRAM 8GB 級以上(それ未満だと --fit で半分以上が CPU に落ちて遅い)
+
+
+def recommend_llm_model(ram_gib: Optional[float], vram_mib: Optional[int]) -> tuple:
+    """RAM と VRAM から同梱 LLM の勧めを決める → (MODELS のキー, 理由)。分からない値(None)は小さいとみなす。
+    RAM 30GiB 以上 → 26B A4B / VRAM 8GB 級以上かつ RAM 23GiB 以上 → 12B / それ以外 → E4B(2026-12-03 の実測に基づく。docs/USAGE.md の [llm] model)。"""
+    ram = ram_gib or 0.0
+    vram = vram_mib or 0
+    if ram >= LLM_RAM_26B_GIB:
+        return "26b-a4b", f"RAM {ram:.0f}GB"
+    if vram >= LLM_VRAM_12B_MIB and ram >= LLM_RAM_12B_GIB:
+        return "12b", f"VRAM {vram / 1024:.0f}GB・RAM {ram:.0f}GB"
+    return "e4b", f"RAM {ram:.0f}GB・VRAM {vram / 1024:.0f}GB"
+
+
+def local_llm_model_written(root: Path) -> bool:
+    """studio.local.toml の [llm] に model = が書いてあるか(書いてあれば、利用者か前の setup が決めた値なので聞かない)。"""
+    local = root / "studio.local.toml"
+    if not local.is_file():
+        return False
+    try:
+        import tomllib
+        with local.open("rb") as f:
+            return "model" in (tomllib.load(f).get("llm") or {})
+    except (OSError, ValueError):
+        return False
+
+
 def host_ram_gib() -> Optional[float]:
     try:
         import psutil
@@ -1886,7 +1918,8 @@ def parse_args(argv: list = None) -> argparse.Namespace:
                                                        "オプション無しでも、エンジンを入れるときに聞く")
     p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
     p.add_argument("--llm-model", default="", choices=["", "e4b", "12b", "26b-a4b"],
-                   help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 12b(Gemma 4 12B、約 7.4GB。VRAM 8GB 級で E4B より正確)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け)。"
+                   help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 12b(Gemma 4 12B、約 7.4GB。VRAM 8GB 級以上かつ RAM 24GB 以上向け)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け)。"
+                        "書かなければ、エージェントを入れるときに RAM と VRAM から勧める。"
                         "studio.local.toml の [llm] model に書いて取得する")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
@@ -1987,14 +2020,20 @@ def _main(argv: list = None) -> int:
             say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(約 80MB、CPU だけ。画面右上の「エージェント」で開く)。")
             if ask_yes("  制作エージェントも入れますか?", default=True):
                 ups.append("agent")
-    # 大きい LLM(26B A4B)は RAM 32GB 以上の PC だけに勧める(エキスパートを RAM に置く。小さい PC は E4B のまま = 今までどおり)
+    # 同梱 LLM は RAM と VRAM の両方を見て勧める(recommend_llm_model)。エージェントを入れるときだけ、まだ [llm] model を書いていない PC で 1 回聞く
+    # (n と答えたら e4b を書いて、次から聞かない)。小さい PC は E4B のまま = 今までどおり
     want_llm_model = args.llm_model
-    if not want_llm_model and "agent" in ups and not args.only.strip() and str(cfg.llm.get("model") or "e4b") == "e4b":
-        ram = host_ram_gib()
-        if ram is not None and ram >= 30:
-            say(f"この PC は RAM {ram:.0f}GB なので、エージェント向けの大きい LLM(Gemma 4 26B A4B、約 12.5GB。思考つきでツール呼び出しが正確)も使えます。")
-            if ask_yes("  大きい LLM を使いますか?(n なら今までの Gemma 4 E4B のまま)", default=True):
-                want_llm_model = "26b-a4b"
+    if not want_llm_model and "agent" in ups and not args.only.strip() and not local_llm_model_written(Path(cfg.root)):
+        ram, gpu = host_ram_gib(), gpu_info()
+        key, reason = recommend_llm_model(ram, gpu[1] if gpu else None)
+        if key != "e4b":
+            say(f"この PC は {reason} なので、エージェント向けの LLM に {LLM_CHOICES[key]} を勧めます(思考つきでツール呼び出しが正確)。")
+            say(f"  ※ 選ぶと、この setup の中で追加のダウンロード {LLM_DOWNLOAD[key]} があります(E4B のままなら追加の取得はありません)。"
+                + ("" if models else " --no-models なので今回は取得せず、次の setup で取得します。"))
+            if ask_yes(f"  {LLM_CHOICES[key]} を使いますか?(n なら今までの Gemma 4 E4B のまま)", default=True):
+                want_llm_model = key
+            elif write_local_value(Path(cfg.root) / "studio.local.toml", "[llm]", "model", toml_string("e4b")):
+                say("  [llm] model = \"e4b\" を studio.local.toml に書きました(次の setup では聞きません。変えるなら setup --llm-model か studio.local.toml)")
     if want_llm_model:
         if write_local_value(Path(cfg.root) / "studio.local.toml", "[llm]", "model", toml_string(want_llm_model)):
             say(f"  [llm] model = \"{want_llm_model}\" を studio.local.toml に書きました")

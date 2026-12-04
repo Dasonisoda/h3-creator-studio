@@ -483,7 +483,7 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 - 入れ方: setup の最後に「制作エージェントも入れますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。エージェントが使う MCP サーバ(`agent/mcp_server.py`)の部品 `mcp` は管理役の仮想環境に要るので、このとき一緒に入れる(エージェントの画面で「MCP 未接続 · 0 tools」なら、`setup --only agent` をもう一度)。
   `components/agent/` に本体(固定の版)と Python の環境(約 80MB、CPU だけ、ビルド不要)が入り、`components/agent/config.toml` を setup が書く。
 - 使い方: 管理役を起動すると、エージェントも一緒に起動する(エンジンの欄に「YUZU Creator Agent」)。画面右上の **エージェント** で新しいタブ(http://127.0.0.1:8710)が開く。
-- LLM: 既定では管理役の同梱 LLM(`[llm]`)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。RAM 32GB 以上の PC では、setup が勧める **Gemma 4 26B A4B**(`[llm] model = "26b-a4b"`)にすると、思考つきでツール呼び出しが正確になる。それ以外は Gemma 4 E4B のまま。
+- LLM: 既定では管理役の同梱 LLM(`[llm]`)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。setup はエージェントを入れるときに RAM と VRAM から同梱 LLM を勧める(RAM 30GB 以上 → **Gemma 4 26B A4B**、VRAM 8GB 級以上かつ RAM 23GB 以上 → **Gemma 4 12B**、それ以外 → Gemma 4 E4B のまま)。
   **RAM 16GB の PC(E4B)でも一連の制作が通る**(2026-12-03 実測: 素材解析 → 本制作 → 完了後の品質確認 → シーン単位のやり直し → 再確認)。そのために setup はエージェントの `config.toml` に `tools = "core"`(LLM に出すツールを制作に要る 18 個に絞る。43 個だと E4B は本文に書くだけで呼ばない)を書き、エージェントは要求ごとに思考を ON にし、管理役が返す文脈長(16384)に履歴を収める。品質確認の記録は 12B・26B より粗い(8 シーン中 4 つ)。`[llm] model = "12b"` は VRAM 8GB 以上かつ RAM 24GB 以上の PC 向け。
   自分の LLM(別の llama-server、外部の OpenAI 互換 API)を使うなら、`components/agent/config.toml` の `[llm]` を `provider = "openai"` にして接続先を書く(setup を再実行しても上書きしない)。
   品質確認には画像入力の効くモデルが要る。手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になった(エージェントのリポジトリの docs)。
@@ -1123,7 +1123,7 @@ subtitle_font = "Meiryo"
 | `[gpu]` の `free_cpu_engines` | GPU の仕事の前に、待機中の読み上げと同梱 LLM を止めて RAM を空けるか。`auto`(搭載 RAM 32GiB 未満のときだけ)/ `always` / `never` |
 | `[gpu]` の `stop_on_switch` | エンジンを切り替えるとき、降ろしたエンジンも止めて RAM を返すか。`auto`(搭載 RAM 32GiB 未満のときだけ)/ `always` / `never` |
 | `[llm]` の `port` | 同梱 LLM のポート(既定 8701) |
-| `[llm]` の `model` | 同梱 LLM のモデル。`"e4b"`(既定。Gemma 4 E4B、約 4.4GB、どの PC でも)/ `"12b"`(Gemma 4 12B、約 7.4GB。**VRAM 8GB 以上かつ RAM 24GB 以上**向け: エージェントの品質確認が E4B より丁寧になる(実測 8/8 対 4/8 シーン記録)。GPU が生成で埋まっている間は CPU で動き RAM を 8GB 近く使うので、RAM 16GB の PC には勧めない)/ `"26b-a4b"`(Gemma 4 26B A4B、約 11.3GB + 投影 1.2GB。**RAM 32GB 以上の PC 向け**: エキスパートを RAM に置き、空き VRAM に応じて 12GB 以上なら全部 GPU、8GB 級・6GB 級・4GB 級は VRAM にキャッシュ、収まらなければ CPU 専用。思考つきでツール呼び出しが正確になるので、制作エージェントに向く。setup は RAM 32GB 以上でエージェントを入れるときに聞く。`setup --llm-model 26b-a4b` でも)。RAM が小さい PC では E4B のまま(今までどおり) |
+| `[llm]` の `model` | 同梱 LLM のモデル。`"e4b"`(既定。Gemma 4 E4B、約 4.4GB、どの PC でも)/ `"12b"`(Gemma 4 12B、約 7.4GB。**VRAM 8GB 以上かつ RAM 24GB 以上**向け: エージェントの品質確認が E4B より丁寧になる(実測 8/8 対 4/8 シーン記録)。GPU が生成で埋まっている間は CPU で動き RAM を 8GB 近く使うので、RAM 16GB の PC には勧めない)/ `"26b-a4b"`(Gemma 4 26B A4B、約 11.3GB + 投影 1.2GB。**RAM 32GB 以上の PC 向け**: エキスパートを RAM に置き、空き VRAM に応じて 12GB 以上なら全部 GPU、8GB 級・6GB 級・4GB 級は VRAM にキャッシュ、収まらなければ CPU 専用。思考つきでツール呼び出しが正確になるので、制作エージェントに向く。setup はエージェントを入れるときに **RAM と VRAM から勧める**: RAM 30GB 以上なら 26B A4B、VRAM 8GB 級以上かつ RAM 23GB 以上なら 12B、それ以外は E4B のまま。勧めるときに追加のダウンロード量(12B 約 7.4GB、26B A4B 約 12.5GB。この setup の中で取得)も出す。n と答えると `model = "e4b"` を書いて次から聞かない。`setup --llm-model 12b` のように指定もできる)。 |
 | `[llm]` の `ctx` | 同梱 LLM の文脈長(トークン。既定 16384)。制作エージェントは管理役からこの値を受け取り、会話の履歴をこれに収める(品質確認は画像を何枚も見るので、16384 では古い履歴を落としながら進む)。VRAM に余裕があれば 32768 に |
 | `[llm]` の `gpu` | `auto`(空きに入る分だけ GPU)/ `off`(CPU のみ)/ `all` / 層数 |
 | `[llm]` の `gguf` / `llama_server` / `mmproj` / `tools_dir` | LLM のファイルを自分で指すとき / 取得先のフォルダ |

@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.2.7 (2026-12-03 JST)** — the creator agent's "finished outputs" panel scrolls to new results, dims the previous one while generating, and shows the prompt under each card. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.3.0 (2026-12-04 JST)** — setup recommends the bundled LLM (E4B / 12B / 26B A4B) from RAM and VRAM; the agent page shows which LLM is in use. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.3.0** (2026-12-04): when installing the agent, setup **recommends the bundled LLM from RAM and VRAM** (30GB+ RAM → 26B A4B, 8GB-class VRAM with 23GB+ RAM → 12B, otherwise E4B), states the extra download, and remembers a "no". The agent page shows "同梱 LLM: Gemma 4 E4B · 文脈 16384 · 思考 ON" in its connection panel
 - **v2.2.7** (2026-12-03): the creator agent's "finished outputs" panel is easier to follow: it scrolls to and highlights a new result, shows "previous outputs (waiting for the new generation)" dimmed while something is generating, and prints the prompt each output came from
 - **v2.2.6** (2026-12-03): the creator agent serves its page files (JS / CSS / HTML) with content types fixed by extension instead of relying on Python's `mimetypes` (the robust form of the v2.2.5 fix)
 - **v2.2.5** (2026-12-03): fixes the creator agent page not reacting to any button on Windows (`.js` came back as `text/plain`, so the module script was refused; the server now pins MIME types)

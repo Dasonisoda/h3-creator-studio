@@ -279,7 +279,9 @@ async def api_llm_ensure():
             model = next((m.get("id") for m in (r.json().get("data") or []) if m.get("id")), "") if r.status_code == 200 else ""
     except (httpx.HTTPError, ValueError):
         pass
-    return {"base_url": base + "/v1", "model": model, "context_tokens": model_of(settings)["ctx"]}
+    chosen = model_of(settings)
+    return {"base_url": base + "/v1", "model": model, "context_tokens": chosen["ctx"],
+            "key": chosen["key"], "label": chosen["label"]}      # エージェントの画面に「同梱 LLM: Gemma 4 E4B」と出すため
 
 
 class EnhanceIn(BaseModel):

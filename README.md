@@ -4,8 +4,9 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.2.7(2026-12-03 JST)** — 制作エージェントの「完成品」欄: 新しい完成品へ自動でスクロール、生成中は前回の絵を薄く、各カードに「指示」。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
+**最新版: v2.3.0(2026-12-04 JST)** — setup が RAM と VRAM から同梱 LLM(E4B / 12B / 26B A4B)を勧める。エージェントの画面に選ばれた LLM の種類を表示。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.3.0**(2026-12-04): setup がエージェントを入れるときに **RAM と VRAM から同梱 LLM を勧める**(RAM 30GB 以上 → 26B A4B、VRAM 8GB 級以上かつ RAM 23GB 以上 → 12B、それ以外 → E4B)。追加ダウンロードの量も出し、n なら次から聞かない。エージェントの画面左下に「同梱 LLM: Gemma 4 E4B · 文脈 16384 · 思考 ON」
 - **v2.2.7**(2026-12-03): 制作エージェントの「完成品」欄を見やすく: 新しい完成品が増えたらそこへ自動でスクロールして光らせる、生成中は「前回までの完成品(…待っています)」と薄く表示、各カードにその生成の「指示」(英語の prompt)を添える
 - **v2.2.6**(2026-12-03): 制作エージェントの画面のファイル(JS / CSS / HTML)は拡張子で Content-Type を固定し、Python の `mimetypes` に頼らない(v2.2.5 の直し方の確実な版)
 - **v2.2.5**(2026-12-03): Windows で制作エージェントの画面のボタンが何も反応しない件の修正(`.js` が `text/plain` で返り、module script が読み込まれなかった。サーバが MIME を固定)
