@@ -80,6 +80,29 @@ def mentions_tool(text, schemas):
     return bool(NARRATED_ACTION.search(text))
 
 
+# 非同期で始まる生成(受け付けたらターンを終える)。値は (日本語の名前, 英語の名前)
+START_LABELS = {"generate_image": ("画像の生成", "image generation"), "generate_video": ("動画の生成", "video generation"),
+                "generate_music": ("曲の生成", "music generation"), "generate_speech": ("音声の生成", "speech generation"),
+                "create_music_video": ("MV の制作", "music video production"), "create_short_video": ("ショート動画の制作", "short video production"),
+                "retry_scene": ("シーン {index} のやり直し", "redo of scene {index}"), "generate_trial": ("5 秒の試作", "5-second trial"),
+                "recover_project": ("失敗したシーンの復旧", "recovery of failed scenes"), "export_edit": ("編集の書き出し", "edit export"),
+                "finish_video": ("仕上げの書き出し", "finishing export"), "upscale_media": ("拡大", "upscale")}
+TERMINAL_STATES = {"completed", "failed", "cancelled", "paused"}
+
+
+def started_job(name, args, objects):
+    """生成を始めるツールが受け付けられ、まだ終わっていない job / project が返ったら (ツール名, 引数, ID)。それ以外は None。"""
+    if name not in START_LABELS or (name == "retry_scene" and args.get("render", True) is False):
+        return None
+    for obj in objects:
+        if isinstance(obj, dict):
+            ident = obj.get("job_id") or obj.get("project_id")
+            state = obj.get("status", obj.get("state"))
+            if ident and state is not None and state not in TERMINAL_STATES:
+                return (name, args, ident)
+    return None
+
+
 def needs_english(text):
     """生成の prompt が日本語など(非 ASCII が 3 割以上)か。H3-Image / H3 は英語の公式の書き方で最も正確で、日本語のままだと図表や文字を描くことがある(2026-12-03: 「雨に濡れた秋の落ち葉」→ 円グラフ)。"""
     chars = [ch for ch in str(text or "") if not ch.isspace()]
@@ -264,6 +287,29 @@ class Agent:
             return prompt
         self.store.event(chat, "notice", {"text": f"日本語の指示を MiniMax 公式の書き方(英語)に直しました: {fixed[:300]}"})
         return fixed
+
+    def started_message(self, chat, started):
+        """生成を受け付けたときの定型の返事(会話の言語で)。何を・どの ID で始めたか、指示、完了の知らせ方、自動確認の有無。"""
+        en = self.store.lang(chat) == "en"
+        mode = self.store.review_mode(chat)
+        lines = []
+        for name, args, ident in started:
+            ja_label, en_label = START_LABELS[name]
+            label = (en_label if en else ja_label).format(index=args.get("index", "?"))
+            lines.append(f"Started {label} (ID: {ident})." if en else f"{label}を始めました(ID: {ident})。")
+            prompt = origin_text(args)
+            if prompt:
+                lines.append(("Prompt: " if en else "指示: ") + (prompt[:160] + "…" if len(prompt) > 160 else prompt))
+        project = any(name in ("create_music_video", "create_short_video", "retry_scene", "generate_trial", "recover_project") for name, _, _ in started)
+        review = mode == "on" or (mode == "auto" and (project or not self.weak_eye()))
+        if en:
+            lines.append("The page watches the progress; the result appears under Finished outputs and you get a notice when it is done."
+                         + (" It will be reviewed automatically when finished." if review else "")
+                         + " You can type the next request now.")
+        else:
+            lines.append("進み具合は画面が監視しています。終わったら完成品の欄に出て、お知らせします。"
+                         + ("完成後に自動で確認します。" if review else "") + "次の依頼はすぐ入力できます。")
+        return "\n".join(lines)
 
     def drafter(self, chat):
         """LLM の stream の受け口。本文は画面に流し、思考は文字数だけ数える(中身は出さない)。1 回の要求ごとに作り直す。"""
@@ -505,6 +551,7 @@ class Agent:
                         self.track(chat, name, args, result["objects"])
                         targets = self.remember_result(chat,name,args,result)
                         call['_scene_targets'] = targets
+                        call['_started'] = started_job(name, args, result["objects"])
                         # Complete all tool-call responses in this batch before adding
                         # a user-format visual input (portable across llama.cpp templates).
                         call['_preview_assets'] = [a for a in result['assets'] if a['mime'].startswith('image/')]
@@ -527,6 +574,14 @@ class Agent:
                         raise
                 preview_assets = [a for c in calls for a in c.pop('_preview_assets', [])]
                 scene_targets = [a for c in calls for a in c.pop('_scene_targets', [])]
+                started = [c.pop('_started') for c in calls if c.get('_started')]
+                if started:
+                    # 生成を受け付けたら、LLM をもう一度呼ばずに定型の返事でターンを終える。生成中は GPU が埋まり LLM は CPU で動くので、
+                    # 「始めました」の報告だけで 30〜90 秒かかり、入力欄が使えなかった(2026-12-04)。完了は画面の監視が拾う
+                    text = self.started_message(chat, started)
+                    self.store.message(chat, {"role": "assistant", "content": text})
+                    self.store.event(chat, "assistant", {"text": text})
+                    return 'completed'
                 if preview_assets:
                     self.visual_message(chat, 'ツール結果の画像・動画フレームです。元の依頼と照合して確認してください。動画全体や音声を直接見聞きしたと主張しないでください。', preview_assets,scene_targets)
             unfinished=[s for s in self.store.snapshot(chat)['scene_checks'] if s['verdict']=='unchecked']

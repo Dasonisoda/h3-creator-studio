@@ -562,3 +562,40 @@ async def test_api_rename_and_delete_chat(config):
                 assert store.db.execute(f"SELECT count(*) FROM {table} WHERE chat=?", (chat,)).fetchone()[0] == 0, table
             assert store.db.execute("SELECT count(*) FROM assets").fetchone()[0] == 1
             assert (await c.delete(f"/api/chats/{chat}")).status_code == 403                    # 画面の操作だけ
+
+
+async def test_turn_ends_without_another_llm_call_once_a_generation_is_accepted(config):
+    """生成を受け付けたら、LLM をもう一度呼ばずに定型の返事でターンを終える(生成中は LLM が CPU で遅く、入力欄が使えなかった)。"""
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "a red apple"}))
+    store.set_auto(chat, True)
+    agent.submit(chat, "林檎を描いて")
+    await agent.tasks[chat]
+    assert len(llm.requests) == 1                                                       # 「始めました」の報告に LLM を使わない
+    reply = [e for e in store.snapshot(chat)["events"] if e["kind"] == "assistant"][-1]["text"]
+    assert reply.startswith("画像の生成を始めました(ID: job-1)。") and "指示: a red apple" in reply and "次の依頼はすぐ入力できます" in reply
+    assert store.messages(chat)[-1] == {"role": "assistant", "content": reply}
+    assert store.chat(chat)["status"] == "idle"
+    store.db.close()
+
+
+async def test_started_message_follows_the_chat_language_and_review_mode(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "a red apple"}))
+    store.set_auto(chat, True); store.set_lang(chat, "en"); store.set_review_mode(chat, "on")
+    agent.submit(chat, "Draw an apple")
+    await agent.tasks[chat]
+    reply = [e for e in store.snapshot(chat)["events"] if e["kind"] == "assistant"][-1]["text"]
+    assert reply.startswith("Started image generation (ID: job-1).") and "reviewed automatically" in reply
+    store.db.close()
+
+
+async def test_finished_or_non_generating_results_still_go_back_to_the_llm(config):
+    from yuzu_agent.agent import started_job
+    assert started_job("generate_image", {}, [{"job_id": "j", "status": "completed"}]) is None      # もう終わっていれば LLM が結果を見る
+    assert started_job("retry_scene", {"render": False, "index": 2}, [{"project_id": "p", "state": "rendering"}]) is None
+    assert started_job("studio_status", {}, [{"job_id": "j", "status": "running"}]) is None
+    assert started_job("create_music_video", {}, [{"project_id": "p", "state": "analyzing"}]) == ("create_music_video", {}, "p")
+    agent, store, mcp, llm, chat = setup(config, call("studio_status", {}))
+    agent.submit(chat, "状態は?")
+    await agent.tasks[chat]
+    assert len(llm.requests) == 2                                                       # 生成でなければ今までどおり LLM が続ける
+    store.db.close()
