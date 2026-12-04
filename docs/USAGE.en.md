@@ -481,7 +481,7 @@ Ask for a vertical music video from a song and an image, or for scene 4 to be re
 and it runs material analysis → production → automatic quality review (using the face-check numbers) → retries. Every generating / modifying / deleting step goes
 through an approval card.
 
-- Enabling it: setup asks "Use the creator agent?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question.
+- Enabling it: setup asks "Use the creator agent?" at the end (default yes); a yes also installs the face-check tool (section below; CPU, about 280MB) since v2.5.6, because the review checks the person's identity by numbers; or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question.
   The answer is written as `[components.agent] enabled` in `studio.local.toml` (you can set it to `true` / `false` by hand). The code is bundled and runs as a separate process in the supervisor's own venv, so **nothing extra is downloaded** (E4B is what the supervisor already uses; a larger LLM is chosen separately with `[llm] model`).
   If a v2.4-or-earlier install exists in `components/agent/`, setup copies its `config.toml` settings into `[agent]` in `studio.local.toml`; the folder can be deleted (conversations live in `outputs/agent/` and keep working).
 - Settings: the agent's config file (`outputs/agent/config.toml`) is written by the supervisor on every start. To change it, use `[agent]` in `studio.local.toml`: `provider` (`"studio"` = share the bundled LLM / `"openai"` = your own LLM with `base_url` / `model` / `api_key_file`), `tools` (`auto` = all with 26B A4B, 18 in degraded mode / `full` / `core`), `thinking`, `vision_trust`, `stream`, `context_tokens`, `auto_approve`.

@@ -480,7 +480,7 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、素材の解析 → 制作 → 完了後の品質確認(顔照合の数値も使う)→ やり直しまで進める。
 生成・変更・削除は必ず画面の承認カードを通る。
 
-- 使う設定: setup の最後に「制作エージェントを使いますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
+- 使う設定: setup の最後に「制作エージェントを使いますか?」と聞く(既定 はい)。はいなら顔照合の道具(下の節。CPU、約 280MB)も一緒に入る(v2.5.6。品質確認が人物の同一性を数値で確かめるため)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
   答えは `studio.local.toml` の `[components.agent] enabled` に書かれる(手で `true` / `false` にしてもよい)。コードは同梱で、管理役の仮想環境で別プロセスとして動くので、**追加のダウンロードは無い**(E4B は管理役が元々使う。大きい LLM は `[llm] model` で別に選ぶ)。
   v2.4 までの別導入(`components/agent/`)があれば、setup がその `config.toml` の設定を `studio.local.toml` の `[agent]` に写す。フォルダは消してよい(会話は `outputs/agent/` にあり、そのまま使える)。
 - 設定: エージェントの設定ファイル(`outputs/agent/config.toml`)は管理役が起動のたびに書く。直すなら `studio.local.toml` の `[agent]`: `provider`(`"studio"` = 同梱 LLM を共有 / `"openai"` = 自分の LLM。`base_url` / `model` / `api_key_file`)、`tools`(`auto` = 26B A4B なら全部、縮退なら 24 個 / `full` / `core`)、`thinking`、`vision_trust`、`stream`、`context_tokens`、`auto_approve`。

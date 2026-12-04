@@ -4,10 +4,11 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.5.5(2026-12-05 JST)** — v2.5.1 から壊れていた `compare_character` / `inspect_video` / `finish_video` を修正(MCP の list_media がリストを項目ごとの text ブロックで返すのを、先頭 1 件だけ読んでいた)。想定外の例外の traceback を logs/agent.log に残す。
+**最新版: v2.5.6(2026-12-05 JST)** — 制作エージェントを使う設定なら、setup が顔照合の道具(insightface、CPU、約 280MB)も一緒に入れる。エージェントの品質確認は人物の同一性を顔照合の数値で確かめる設計なのに、これまでは `setup --only facecheck` と明示しないと入らなかった。
 
 **v2.5.1(2026-12-05 JST)** — 制作エージェントは Studio を MCP のツールだけで操作する(内蔵だけの抜け道を廃止、ツール 29 個)。制作メモを「記録」(事実からコードが書く)と「要約(LLM)」に分けた。縮退時のツールを 24 個に、動画 1 本の寸法は画像の縦横比と VRAM から自動で決める。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.5.6**(2026-12-05): setup で制作エージェントを使う(はい、または既に使う設定)なら、顔照合の道具が未導入のとき一緒に入れる(聞かない。CPU だけ・約 280MB、`--no-models` でも入る)。エージェントの自動確認は人物の同一性を顔照合の数値に寄せる設計で、特に縮退(E4B)では LLM の目が当てにならないのに、ラップトップでは道具が無く(503)数値の裏取りができていなかった。手で入れるなら `setup --only facecheck`。
 - **v2.5.5**(2026-12-05): **v2.5.1 から `compare_character`(MV の自動確認の参照画像との比較)・`inspect_video`・`finish_video` が必ず落ちていた**(AttributeError)。v2.5.1 で HTTP を MCP に置き換えた `media_file` が、FastMCP がリストを「項目 1 件ごとの text ブロック」で返すのを知らず、先頭 1 件だけを読んでいた。`mcp_json` は複数ブロックをリストにまとめ、実機の MCP で確認。想定外の例外は traceback を `logs/agent.log` に残す(画面は型だけ)。
 - **v2.5.4**(2026-12-05): ラップトップ(E4B)で MV(素材確認 → 制作 → 自動確認 → 部分修正)を一通り回して見つけた 5 点。(1) シーン 1 と 2 を要修正にしても retry_scene を 1 件しか出さず、1 件目でターンが終わるので 2 件目が置き去りになった → 「要修正のまま、やり直しが始まっていないシーン」を完了後の確認・確認の続き・上限時のメモ・定型文で拾い、1 シーンずつ提案させる。(2) GPU の仕事の前に LLM を止めている最中の `/api/llm/ensure` が止まりかけの子を返して model が空になり、確認が失敗 → Studio は止まるまで待ち、エージェントは空なら聞き直す。(3) `create_music_video` の concept / character が空だと曲の説明だけで演出が書かれ、「クリスマス」が「青い水の中」になった → 制作メモの要約から埋める。(4) 「生成を開始しますか？」のような問いかけを言い直しで無理に実行させない(26B 向け)。(5) `generate_video` の解像度は、指定があればそのまま(縮めない)。
 - **v2.5.3**(2026-12-05): **RAM の少ない PC で、GPU の仕事中は同梱 LLM を待たせる**。RAM 16GB・VRAM 8GB の実測で、画像生成中にエージェントの返事のために起こした CPU 専用の E4B(RSS 6.3GB)が sd-server のテキストエンコーダの RAM を奪い、画像が「RAM graph capacity exceeded」で失敗した。`[gpu] free_cpu_engines` と同じ規則(auto = RAM 32GiB 未満)で、ジョブ以外の LLM 呼び出しは GPU の仕事が終わるまで待つ(上限 20 分。作詞・台本などジョブの中は待たない)。エージェントの画面は「Studio の生成が終わるまで LLM を待っています」と出す。

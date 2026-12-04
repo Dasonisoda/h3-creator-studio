@@ -1990,6 +1990,13 @@ def _main(argv: list = None) -> int:
             say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(コードは同梱、追加のダウンロードはありません。CPU だけ。画面右上の「エージェント」で開く)。")
             if ask_yes("  制作エージェントを使いますか?", default=True):
                 ups.append("agent")
+    # 制作エージェントを使うなら顔照合の道具も入れる(2026-12-05: エージェントの自動確認は人物の同一性を顔照合の数値に寄せる設計で、
+    # 特に縮退(E4B)では LLM の目が当てにならない。CPU だけ・約 280MB なので聞かずに入れる。--no-models でも入る。--only facecheck と同じ経路)
+    if "agent" in ups and "facecheck" not in ups and not args.only.strip():
+        from studio import facecheck
+        if not facecheck.ready(facecheck.python_path(cfg)):
+            say(f"顔照合の道具(insightface、CPU、{facecheck.MODEL_SIZE_HINT}): 制作エージェントの品質確認が人物の同一性を数値で確かめるのに使うので、一緒に入れます")
+            ups.append("facecheck")
     # 同梱 LLM は RAM と VRAM の両方を見て勧める(recommend_llm_model)。エージェントを入れるときだけ、まだ [llm] model を書いていない PC で 1 回聞く
     # (n と答えたら e4b を書いて、次から聞かない)。小さい PC は E4B のまま = 今までどおり
     want_llm_model = args.llm_model
