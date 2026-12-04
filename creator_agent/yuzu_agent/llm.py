@@ -20,6 +20,7 @@ class LLM:
         self.config = config
         self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認"}
         self._checked_at = 0
+        self.ensuring_since = None      # /api/llm/ensure を待ち始めた時刻(RAM の少ない PC では Studio が生成の終了まで LLM を待たせる。画面に出す)
         self._probe_lock = asyncio.Lock()
         self._studio = {"base_url": "", "model": "", "context_tokens": 0, "label": "", "key": ""}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
         self._transport = None                                                  # テストで httpx.MockTransport を差す
@@ -54,11 +55,14 @@ class LLM:
         """studio の同梱 LLM を起動してもらい、base_url とモデル名を受け取る(provider = "studio" のときだけ)。"""
         if self.config.provider != "studio":
             return
+        self.ensuring_since = time.time()
         try:
             async with httpx.AsyncClient(base_url=self.config.studio_url, trust_env=False, timeout=600) as client:
                 r = await client.post("/api/llm/ensure")
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Studioに接続できません ({type(exc).__name__})。Studioを起動してください。") from None
+        finally:
+            self.ensuring_since = None
         if r.status_code >= 300:
             raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
         js = r.json()

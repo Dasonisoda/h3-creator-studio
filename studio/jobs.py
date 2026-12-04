@@ -18,6 +18,7 @@ from typing import Awaitable, Callable, Optional
 import httpx
 import psutil
 
+from .llm import IN_JOB as llm_in_job
 from . import procman
 from .ledger import Ledger
 from .scheduler import Scheduler, SwitchError
@@ -376,6 +377,7 @@ class JobRunner:
             asyncio.get_running_loop().call_soon(self._notify_finished, job)      # 後片づけ(_execute の finally)が済んでから呼ぶ
 
     async def _execute(self, job: Job, handler: Handler) -> None:
+        llm_in_job.set(True)       # このタスクからの LLM 呼び出し(作詞・台本)は、RAM の少ない PC でも GPU の仕事を待たない
         try:
             if handler.prepare:       # LLM を使う下ごしらえは、GPU にエンジンを載せる前に済ませる
                 await handler.prepare(job, self.ctx)

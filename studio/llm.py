@@ -15,6 +15,7 @@
 import asyncio
 import base64
 import contextlib
+import contextvars
 import functools
 import io
 import logging
@@ -81,6 +82,9 @@ HEALTH_TIMEOUT_S = 300     # 初回はモデルの読み込みに時間がかか
 REQUEST_TIMEOUT_S = 600    # CPU に溢れた分の推論は遅い
 SESSION_WAIT_S = 300       # release_before_gpu が、使用中の chat の終わりを待つ最長
 SETTLE_S = 2.5             # GPU 版を止めたあと、nvidia-smi の監視(2 秒おき)が空きを反映するのを待つ
+# ジョブの中(作詞・台本など、GPU の仕事の下ごしらえ)からの LLM 呼び出しの印。RAM の少ない PC でも、これは待たせない(自分の仕事なので待つと止まる)。
+IN_JOB: contextvars.ContextVar = contextvars.ContextVar("llm_in_job", default=False)
+GPU_WAIT_MAX_S = 20 * 60     # RAM の少ない PC で、GPU の仕事が終わるのを待つ上限。超えたら従来どおり CPU 専用で起こす
 CPU_ONLY_ENV = {"CUDA_VISIBLE_DEVICES": "-1"}   # CPU 専用で起動するときは、GPU を見せない(CUDA の文脈も作らせない)。空文字は Windows で未設定と同じ扱いになることがあるので -1
 
 # Gemma 4 の思考チャネル / <think> ブロック(念のため両方除去)
@@ -482,6 +486,11 @@ class Llm:
         self._starting = False
         self._error: Optional[str] = None
         self._users = 0               # chat / 強化の最中の数(release_before_gpu はこれが 0 になるのを待つ)
+        # RAM の少ない PC(main が [gpu] free_cpu_engines と同じ規則で入れる)。GPU の仕事中に来た「ジョブ以外」の呼び出しは、CPU 専用で
+        # 起こさず、仕事が終わるまで待つ(2026-12-05: RAM 16GB・VRAM 8GB で、生成中に起こした CPU 専用の E4B(RSS 6.3GB)が sd-server の
+        # テキストエンコーダの RAM を奪い、画像生成が「RAM graph capacity exceeded」で失敗した)
+        self.low_ram = False
+        self._waiting = 0             # GPU の仕事が終わるのを待っている呼び出しの数(panel の waiting_gpu)
         self._download: Optional[dict] = None   # 取得中なら {what: binary / model / mmproj, done, total}(画面に進み具合を出す)
         self._start_lock = asyncio.Lock()
         self._keep_gpu: Optional[bool] = None      # keeps_gpu の結果(総 VRAM は変わらないので 1 回だけ調べる)
@@ -504,9 +513,27 @@ class Llm:
 
     # ---- 起動と停止 ----
 
+    async def wait_for_gpu_work(self) -> None:
+        """RAM の少ない PC で、GPU の仕事が走っている(待っている)間は、ジョブ以外の呼び出しをここで待たせる。
+        ジョブの中(IN_JOB)からは待たない。上限(GPU_WAIT_MAX_S)を超えたら、従来どおり CPU 専用で起こす側に進む。"""
+        if not self.low_ram or IN_JOB.get() or not self.busy():
+            return
+        self._waiting += 1
+        waited = 0.0
+        try:
+            log.info("LLM: GPU の仕事が終わるまで待ちます(RAM の少ない PC では、生成中に CPU 専用の LLM を起こさない)")
+            while self.busy() and waited < GPU_WAIT_MAX_S:
+                await asyncio.sleep(self.poll_s)
+                waited += self.poll_s
+            if self.busy():
+                log.warning("LLM: GPU の仕事が %d 秒たっても終わらないので、CPU 専用で起こします", int(waited))
+        finally:
+            self._waiting -= 1
+
     async def ensure_running(self, projector: bool = False) -> str:
         """llama-server を使える状態にして、base URL を返す。起動に失敗したら LlmError。
         projector: 画像・音声を読むために呼ぶ。投影ファイル無しで起動した自分の子プロセスは、他に使っている chat が無ければ、投影ファイルつきで起動し直す。"""
+        await self.wait_for_gpu_work()      # 待っている間は使用中に数えない(RAM の少ない PC で、runner が待機中の子を止められる)
         async with self._start_lock:
             if self._proc is not None and not procman.is_alive(self._proc):
                 self._proc = None
@@ -719,6 +746,7 @@ class Llm:
             state = "stopped"
         rss = procman.rss_bytes(self._proc) if self._proc is not None and running else None
         return {"label": "同梱 LLM", "state": state, "external": self._external, "port": self.port, "in_use": self._users,
+                "waiting_gpu": self._waiting > 0,
                 "rss_mib": round(rss / 1048576) if rss else None, "vram_mib": None, "can_stop": bool(self._proc is not None and not self._external),
                 "error": self._error, "download": dict(self._download) if self._download else None,
                 "storage": storage.simple_state("llm", self.cfg)}       # 外付けに置いたとき(内蔵なら null)
@@ -753,6 +781,7 @@ class Llm:
     @contextlib.asynccontextmanager
     async def session(self):
         """LLM を使う区間。GPU の仕事が走っていても入れる(CPU 専用の子で動く)。入っている間は release_before_gpu が止めるのを待つ。"""
+        await self.wait_for_gpu_work()      # _users に数える前に待つ(待っている間は idle_stoppable のまま)
         while self._releasing:       # GPU 版を止めている最中だけは、止まるまで待つ(止まる子に chat を載せないため)
             await asyncio.sleep(self.poll_s)
         self._users += 1       # _releasing の確認から加算までに await が無いので、すれ違わない
@@ -858,5 +887,6 @@ class Llm:
                 "gpu_setting": str(self.mode),
                 "free_vram_mib": smi_mib("free"), "starts": self.starts, "port": self.port,
                 "gguf": str(gguf) if gguf else None, "mmproj": str(mmproj) if mmproj else None, "binary": str(binary) if binary else None,
-                "in_use": self._users, "gpu_work": bool(self.busy()), "keep_gpu": self._keep_gpu, "error": self._error,
+                "in_use": self._users, "gpu_work": bool(self.busy()), "waiting_gpu": self._waiting > 0, "low_ram": self.low_ram,
+                "keep_gpu": self._keep_gpu, "error": self._error,
                 "download": dict(self._download) if self._download else None}

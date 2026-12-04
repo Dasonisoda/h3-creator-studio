@@ -4,10 +4,11 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.5.2(2026-12-05 JST)** — ラップトップ(E4B)の実走で 2 点: 「確認を行います」「生成を進めます」も言い直す、完了のお知らせに素材 ID を併記。
+**最新版: v2.5.3(2026-12-05 JST)** — RAM 32GiB 未満の PC では、GPU の仕事中に来たジョブ以外の同梱 LLM の呼び出しを CPU 専用で起こさず、仕事が終わるまで待つ(生成中に起こした LLM が画像エンジンの RAM を奪って失敗していた)。エージェントの画面は待っていることを知らせる。
 
 **v2.5.1(2026-12-05 JST)** — 制作エージェントは Studio を MCP のツールだけで操作する(内蔵だけの抜け道を廃止、ツール 29 個)。制作メモを「記録」(事実からコードが書く)と「要約(LLM)」に分けた。縮退時のツールを 24 個に、動画 1 本の寸法は画像の縦横比と VRAM から自動で決める。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.5.3**(2026-12-05): **RAM の少ない PC で、GPU の仕事中は同梱 LLM を待たせる**。RAM 16GB・VRAM 8GB の実測で、画像生成中にエージェントの返事のために起こした CPU 専用の E4B(RSS 6.3GB)が sd-server のテキストエンコーダの RAM を奪い、画像が「RAM graph capacity exceeded」で失敗した。`[gpu] free_cpu_engines` と同じ規則(auto = RAM 32GiB 未満)で、ジョブ以外の LLM 呼び出しは GPU の仕事が終わるまで待つ(上限 20 分。作詞・台本などジョブの中は待たない)。エージェントの画面は「Studio の生成が終わるまで LLM を待っています」と出す。
 - **v2.5.2**(2026-12-05): ラップトップ(E4B)で「これらの確認を行います。」と書いて待機中になった → 「〜を行います」「〜を進めます」も「書くだけで呼ばない」宣言として言い直す。完了のお知らせに素材 ID を併記(ジョブ ID を素材 ID として渡す取り違えの対策。Studio 側の読み替えは v2.5.1)。
 - **v2.5.1**(2026-12-05): 縮退(E4B / 12B)の実走で穴を埋めた: LLM へ出すツール 18 → 24 個(`generate_video` / `generate_trial` / `recover_project` / `cancel_job` / `get_job` / `list_projects`)、ジョブ ID を画像 ID に読み替え、「確認します」も言い直し、新しい依頼で前回の問題を消す、動画 1 本の寸法を画像の縦横比と VRAM から決めて大きすぎる指定は縮める、生成中の回る印。制作エージェントが Studio に行く道を **MCP のツールだけ** にした(外部の AI と同じ口。内蔵だけが使えた HTTP の抜け道を廃止。MCP に `describe_image` / `upscale_media` / `create_edit` / `get_edit` / `export_edit` を追加して 29 個、`get_project` に設定、`listen_song` に `listen=false`)。残る HTTP は同梱 LLM を起こす `/api/llm/ensure` の 1 本。制作メモを **記録**(段階・依頼の原文・素材・前回の問題。コードが事実から書く)と **要約(LLM)** に分け、LLM は記録を書けない。
 - **v2.5.0**(2026-12-04): **制作エージェントを管理役に同梱**(`creator_agent/`、履歴ごと取り込み。github.com/animede/yuzu-creator-agent は凍結)。別リポジトリの固定コミット、別の Python 環境(80MB)、`mcp` の別導入が無くなり、Windows でも `git pull` → `setup --no-models` だけで更新できる。使うかどうかは `[components.agent] enabled`(setup の質問が書く。追加のダウンロードは無い)、設定の上書きは `studio.local.toml` の `[agent]`(エージェントの `config.toml` は管理役が起動のたびに書く)。v2.4 までの `components/agent` の設定は setup が写す

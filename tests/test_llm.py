@@ -491,6 +491,53 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await llm.ensure_running(), llm.base_url)                            # GPU の仕事が続くかぎり、そのまま使う
         self.assertEqual(llm.starts, 1)
 
+    async def test_low_ram_waits_for_gpu_work_instead_of_starting_cpu_only_child(self):
+        """RAM の少ない PC: GPU の仕事中の chat は CPU 専用で起こさず、仕事が終わるまで待つ(待っている間は使用中に数えない)。"""
+        self.gpu_files()
+        calls, started, busy = [], [], {"v": True}
+        llm = self.make(calls, busy=lambda: busy["v"])
+        llm.low_ram = True
+        llm.transport = chat_transport(calls, health_after=3)
+        for p in self.launcher(calls, started):
+            p.start()
+            self.addCleanup(p.stop)
+        task = asyncio.ensure_future(llm.chat("sys", "user"))
+        await asyncio.sleep(0.05)
+        self.assertEqual((llm.starts, llm._users, llm.panel()["waiting_gpu"]), (0, 0, True))     # 起こしていない・数えていない・待っている
+        busy["v"] = False
+        self.assertEqual(await asyncio.wait_for(task, 5), "こんにちは")
+        (spec,) = started
+        self.assertNotEqual(spec.env(None, None).get("CUDA_VISIBLE_DEVICES"), "-1")              # GPU 版で起きた(CUDA を隠していない)
+        self.assertEqual((llm._gpu, llm._cpu_only, llm.panel()["waiting_gpu"]), (True, False, False))
+
+    async def test_low_ram_does_not_wait_inside_a_job(self):
+        self.gpu_files()
+        calls, started = [], []
+        llm = self.make(calls, busy=lambda: True)
+        llm.low_ram = True
+        llm.transport = chat_transport(calls, health_after=3)
+        for p in self.launcher(calls, started):
+            p.start()
+            self.addCleanup(p.stop)
+        async def in_job():
+            llm_mod.IN_JOB.set(True)
+            return await llm.chat("sys", "user")
+        self.assertEqual(await asyncio.wait_for(asyncio.create_task(in_job()), 5), "こんにちは")   # ジョブの中(作詞)は待たず CPU 専用で
+        self.assertEqual((llm._cpu_only, llm.starts), (True, 1))
+
+    async def test_low_ram_falls_back_to_cpu_only_after_the_wait_limit(self):
+        self.gpu_files()
+        calls, started = [], []
+        llm = self.make(calls, busy=lambda: True)
+        llm.low_ram = True
+        llm.transport = chat_transport(calls, health_after=3)
+        for p in self.launcher(calls, started):
+            p.start()
+            self.addCleanup(p.stop)
+        with mock.patch.object(llm_mod, "GPU_WAIT_MAX_S", 0.05):
+            self.assertEqual(await asyncio.wait_for(llm.chat("sys", "user"), 5), "こんにちは")
+        self.assertEqual((llm._cpu_only, llm.starts), (True, 1))
+
     async def test_returns_to_gpu_mode_only_when_no_gpu_work_is_running_or_queued(self):
         self.gpu_files()
         calls, started, busy = [], [], {"v": True}

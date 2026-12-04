@@ -196,7 +196,8 @@ function renderState() {
   if (activity.status === 'thinking' || activity.status === 'running') {
     text += L(` ${secs}秒`, ` ${secs}s`);
     if (activity.status === 'thinking' && activity.reasoning) text += L(` · 思考 ${activity.reasoning}字`, ` · thought ${activity.reasoning} chars`);
-    if (activity.status === 'thinking' && secs >= 45 && activity.waiting) text += L(' · 生成中は LLM が CPU で動くので遅くなります', ' · the LLM runs on the CPU while generating, so it is slower');
+    if (activity.status === 'thinking' && activity.ensuring >= 10 && activity.waiting) text += L(' · Studio の生成が終わるまで LLM を待っています', ' · waiting for the studio to finish generating before the LLM runs');
+    else if (activity.status === 'thinking' && secs >= 45 && activity.waiting) text += L(' · 生成中は LLM が CPU で動くので遅くなります', ' · the LLM runs on the CPU while generating, so it is slower');
   }
   // Studio 側で生成が走っている間(会話は待機中でも監視が動いている)は、小さな回る印で知らせる(2026-12-04)
   const generating = activity.status === 'idle' && activity.waiting;
@@ -275,6 +276,7 @@ async function refresh() {
     activity.chat = chat.id; activity.status = chat.status; activity.since = Date.now();
   }
   activity.waiting = (chat.watches || []).some(w => w.active);
+  activity.ensuring = chat.llm_ensuring_s || 0;
   renderState();
   notifyChanges(chat);
   if (document.activeElement !== $('#auto')) $('#auto').checked = !!chat.auto;

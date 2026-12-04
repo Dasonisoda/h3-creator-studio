@@ -106,6 +106,8 @@ async def lifespan(app: FastAPI):
     app.state.installers = {mvinstall.MVTOOLS: installer}            # 画面から入れる道具の導入役(target ごと。拡大の道具は _installer が足す)
     # GPU の仕事が走っている(待っている)間と、AI 拡大の道具が GPU を押さえている間は、LLM は CUDA を隠して CPU だけで動く
     llm.busy = lambda: runner.gpu_pending() or sched.gpu_switching() or sched.gpu_held()
+    # RAM の少ない PC([gpu] free_cpu_engines と同じ規則)では、GPU の仕事中のジョブ以外の LLM 呼び出しを、CPU 専用で起こさず待たせる
+    llm.low_ram = should_free_cpu(settings.free_cpu_engines, total_ram_bytes())
     gpu.configure_devices(settings.gpu_devices)     # 管理する GPU(2 枚以上ある PC。監視とエンジンの CUDA_VISIBLE_DEVICES の両方)
     app.state.monitor = monitor = GpuMonitor(rss_provider=sched.rss_map, generating=runner.is_generating)
     sched.monitor = monitor

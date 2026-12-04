@@ -4,6 +4,7 @@ import asyncio
 import mimetypes
 import random
 import json
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -205,6 +206,8 @@ def create_app(config=None, mcp=None, llm=None):
     async def get_chat(chat: str):
         require_chat(chat)
         snapshot = store.snapshot(chat)
+        since = getattr(llm, "ensuring_since", None)
+        snapshot["llm_ensuring_s"] = int(time.time() - since) if since else 0      # Studio の LLM 起動(RAM の少ない PC では生成の終了)を待っている秒数
         for approval in snapshot['approvals']:
             approval['summary'] = tool_summary(approval['name'],approval['args'],snapshot['production'])
             running = agent.running_project(chat, approval['name'])
