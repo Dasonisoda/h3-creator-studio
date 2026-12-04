@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import json
+import logging
 import hashlib
 import re
 import time
@@ -69,6 +70,8 @@ OUTPUT_RESERVE = 1536        # 答え(思考を含む)のために空けてお�
 IMAGE_TOKENS = 520           # 画像 1 枚のトークン(Gemma 4 の mmproj で実測 486)
 IMAGE_ALLOWANCE = 4          # 1 回の要求に入れる画像の上限(新しいものから)
 
+
+log = logging.getLogger(__name__)
 
 NOT_EXECUTED_NUDGE = ("本文に書くだけでは実行されません。いま書いた操作を、そのままツール呼び出しとして出してください(説明は不要。"
                       "判定なら record_scene_check を 1〜2 シーンずつ)。")
@@ -623,6 +626,8 @@ class Agent:
             return 'cancelled'
         except Exception as exc:
             message = str(exc) if isinstance(exc, RuntimeError) else f"処理エラー ({type(exc).__name__})"
+            if not isinstance(exc, RuntimeError):
+                log.exception("会話 %s の処理で想定外の例外(画面には型だけ出す)", chat)     # 2026-12-05: traceback がどこにも残らず、別プロセスで再現する羽目になった
             self.store.event(chat, "error", {"text": self.config.redact(message)})
             memo = self.store.production(chat)
             memo['last_error'] = self.config.redact(message)

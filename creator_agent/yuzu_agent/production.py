@@ -101,17 +101,27 @@ class Production:
 
     # ---- Studio へは MCP だけで行く(2026-12-04: 内蔵エージェントだけが使える HTTP の抜け道を無くす。残るのは LLM の口 /api/llm/ensure だけ)
     async def mcp_json(self, name, args):
-        """MCP のツールを呼び、結果の JSON(最初の text)を返す。isError なら RuntimeError。"""
+        """MCP のツールを呼び、結果の JSON を返す。isError なら RuntimeError。
+        FastMCP はツールがリストを返すと、項目 1 件ごとに text ブロックに分けて返す(2026-12-05: list_media で実測。先頭 1 件だけ読んで
+        media_file が落ちていた)。JSON として読めた text が 2 つ以上ならリストで、1 つならその値を返す。"""
         raw = await self.mcp.call(name, args)
         texts = [c.get('text', '') for c in raw.get('content', []) if c.get('type') == 'text']
         if raw.get('isError'):
             raise RuntimeError('Studio がエラーを返しました: ' + (texts[0][:200] if texts else name))
+        values = []
         for text in texts:
             try:
-                return json.loads(text)
+                values.append(json.loads(text))
             except ValueError:
                 continue
-        raise RuntimeError('Studioの応答形式を確認できません。操作済みの可能性があるため、再実行せず状態を確認してください。')
+        if not values:
+            raise RuntimeError('Studioの応答形式を確認できません。操作済みの可能性があるため、再実行せず状態を確認してください。')
+        return values[0] if len(values) == 1 else values
+
+    async def mcp_list(self, name, args):
+        """リストを返すツール(list_media など)用。1 件だけでも、1 件の JSON がリストでも、必ずリストにする。"""
+        value = await self.mcp_json(name, args)
+        return value if isinstance(value, list) else [value]
 
     async def project(self, project_id, kind='mv'):
         """制作の状態(MCP の get_project の形: project_id / state / params / scenes[index, status, start, end, clip_file, elapsed_s] / output)。"""
@@ -119,8 +129,8 @@ class Production:
 
     async def media_file(self, media_id, kind='all'):
         """ギャラリーの 1 件の、この PC のファイルの場所(MCP の list_media の file)。無ければ None。"""
-        for rec in await self.mcp_json('list_media', {'kind': kind, 'limit': 2000}):
-            if rec.get('id') == media_id:
+        for rec in await self.mcp_list('list_media', {'kind': kind, 'limit': 2000}):
+            if isinstance(rec, dict) and rec.get('id') == media_id:
                 path = rec.get('file')
                 if not path:
                     raise ValueError('ファイルの場所を確認できません。')

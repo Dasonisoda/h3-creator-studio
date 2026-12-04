@@ -177,3 +177,19 @@ async def test_pending_revisions_are_carried_after_the_first_retry_starts(config
     text = agent.started_message(chat,[('retry_scene',{'project_id':'mv-1','index':1,'direction':'snow'},'mv-1')])
     assert 'シーン [2] も要修正のまま' in text
     store.db.close()
+
+
+async def test_mcp_json_joins_fastmcp_list_blocks(config):
+    """FastMCP はリストを項目ごとの text ブロックに分けて返す。mcp_json は 2 つ以上ならリスト、1 つならその値(2026-12-05 の実例)。"""
+    agent,store,mcp,llm,chat = setup(config)
+    async def call(name,args):
+        if name=='one': return {'content':[{'type':'text','text':'{"id":"a"}'}]}
+        return {'content':[{'type':'text','text':json.dumps({'id':i,'file':str(config.studio_root/'outputs'/f'{i}.png')})} for i in ('a','b','c')]}
+    mcp.call = call
+    assert await agent.production.mcp_json('one',{}) == {'id':'a'}
+    assert [r['id'] for r in await agent.production.mcp_json('many',{})] == ['a','b','c']
+    assert await agent.production.mcp_list('one',{}) == [{'id':'a'}]
+    (config.studio_root/'outputs').mkdir(parents=True,exist_ok=True); (config.studio_root/'outputs'/'c.png').write_bytes(b'x')
+    assert (await agent.production.media_file('c')).name == 'c.png'
+    assert await agent.production.media_file('zzz') is None
+    store.db.close()

@@ -15,7 +15,7 @@ async def fixture(agent, config, monkeypatch, url='/outputs/reference.png'):
     file=str(outputs/url.removeprefix('/outputs/'))
     async def call(name,args):
         if name=='get_project':return text({'params':{'image_id':'reference'}})
-        if name=='list_media':return text([{'id':'reference','file':file}])
+        if name=='list_media':return {'content':[{'type':'text','text':json.dumps(r)} for r in ({'id':'other','file':file},{'id':'reference','file':file})]}   # FastMCP はリストを 1 件ずつの text に分ける
         if name=='check_character':return {'isError':True,'content':[{'type':'text','text':'not installed'}]}
         assert name=='preview_scenes' and args['scenes']==[1]
         return {'content':[{'type':'text','text':'rows top to bottom are scenes [1]'},
