@@ -3,8 +3,9 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.4.4 (2026-12-04 JST)** — the bundled LLM's default context is now 32768 (0.3GB more VRAM); the agent says so when old history is no longer sent to the LLM. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+**Latest: v2.5.0 (2026-12-04 JST)** — the creator agent now ships inside the studio (`creator_agent/`): no separate repository, pinned commit or extra Python environment; `git pull` → `setup` updates everything. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
 
+- **v2.5.0** (2026-12-04): **the creator agent ships inside the studio** (`creator_agent/`, imported with its history; github.com/animede/yuzu-creator-agent is frozen). No more pinned commit, separate 80MB Python environment or separate `mcp` install: on Windows too, `git pull` → `setup --no-models` updates everything. Whether it runs is `[components.agent] enabled` (written by setup's question; nothing extra is downloaded); overrides go under `[agent]` in `studio.local.toml` (the agent's `config.toml` is written by the supervisor on every start). Settings of a v2.4-or-earlier `components/agent` install are migrated by setup
 - **v2.4.4** (2026-12-04): the bundled LLM's default context grows from 16384 to **32768** (Gemma 4 uses sliding-window attention, so VRAM grows only by E4B +0.27GB / 26B A4B +0.34GB; 26B's fixed part alone is ~10k tokens, leaving only 6k of history at 16k). When a chat grows long and old turns are no longer sent to the LLM, the agent says so once and suggests a new chat
 - **v2.4.3** (2026-12-04): the creator agent's role is pinned down. **Its baseline LLM is Gemma 4 26B A4B**; PCs with less than 30GB RAM run degraded on E4B (or 12B) (advisory visual verdicts, coarser review records). The page is limited to "ask in natural language, see the results": the "One more", "Use as reference" and "take comparison" buttons only put words into the input box (you send, the LLM makes it). Setup says so when a PC will run degraded
 - **v2.4.2** (2026-12-04): before the bundled LLM is swapped (GPU ↔ CPU-only, a different tier, a supervisor restart) its KV cache is saved and restored once the new one is up (`[llm] save_kv`): reading the conversation on the CPU drops from 31.7 s to 0.17 s for E4B and from 69 s to 0.5 s for 26B A4B. In 26B A4B's expert-offload tiers, a larger prefill batch (`-ub 2048`, about half the read time) is used when VRAM has room. Measurements in docs/llm-26b-tiers-20261204.md
@@ -49,7 +50,7 @@ A creative studio for everyone that brings the ideas of the author's earlier cre
 - **Edit**: join, cut and insert your videos, images and songs; color tones, zoom, pan, fades, replacing the music. Join the videos you made into one long video. Undo / redo, with a preview (no GPU needed). **AI upscaling** at export (2–4×; Real-ESRGAN / RTX Video Super Resolution, optional installs)
 - **Prompt enhancement, lyrics and story writing**: the bundled LLM (Gemma 4) helps. It looks at an image to describe the character, and listens to a song to describe it
 - **Gallery and presets**: everything you make stays in the gallery and can be reused across tabs by drag and drop. Input values can be saved as presets
-- **Production agent** (optional): [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent) drives the studio through conversation; install it as a component with `setup --agent` and open it from the "Agent" button at the top right. Generation goes through approval cards and finished work is reviewed automatically (see "Production agent" in docs/USAGE.en.md)
+- **Production agent** (optional): YUZU Creator Agent drives the studio through conversation and ships inside the studio (`creator_agent/`); say "yes" in setup and open it from the "Agent" button at the top right (nothing extra is downloaded). Generation goes through approval cards and finished work is reviewed automatically (see "Production agent" in docs/USAGE.en.md)
 
 ## Highlights
 
@@ -487,7 +488,7 @@ Each engine is a **plain git clone** inside `components\`. To update, `git pull`
 | MiniMax-H3-Image | `components\minimax-h3-image-server` | `git pull` → `uv pip install --python .venv\Scripts\python.exe -r requirements-windows.txt` (Linux: `uv pip install --python .venv/bin/python -r requirements.txt`) → only when models changed, `.venv\Scripts\python.exe scripts\prepare_models.py` (Linux: `.venv/bin/python scripts/prepare_models.py`) |
 | ACE-Step | `components\ACE-Step-1.5-fast` | `git pull` → `.\setup.bat --12gb` (Linux: `./setup.sh --12gb --no-client`). If you also installed the XL models, drop `--12gb` |
 | AivisSpeech | `components\AivisSpeech-Engine` | Not git (a release build). Delete the folder and run the Studio's `setup` again to download it fresh |
-| Creator agent | `components\agent` | Do not `git pull` it yourself. Updating the Studio (`setup --no-models` below) moves it to the commit this version pins and adds any missing config lines (such as `tools = "core"`). On its own: `.\setup.bat --only agent` (Linux: `./setup.sh --only agent`) |
+| Creator agent | `creator_agent\` (bundled) | Updated together with the Studio (`git pull` → `setup --no-models` below). The `components\agent` folder from v2.4 and earlier is no longer used and can be deleted |
 
 For example, to update MiniMax-H3 on Windows:
 
@@ -590,6 +591,7 @@ h3-creator-studio/
 ├── run.bat / run.sh       Starts the supervisor
 ├── scripts/setup.py       Clones the engines and prepares their environments and models (calls each engine's own scripts)
 ├── agent/                 For using the studio from AI agents (MCP server and skill; optional, not needed otherwise)
+├── creator_agent/         The bundled creator agent (YUZU Creator Agent: drives the MCP through conversation; skills/ is CC BY-NC-SA)
 ├── studio/                The supervisor (FastAPI): engine start / stop, swapping, memory monitoring, jobs, LLM, Music Video / Short Video projects, editing
 ├── studio/mvtools/        Music Video / Short Video audio processing (vocal separation, scene splitting; run with the Python in components/mvtools)
 ├── presets/               Bundled presets (one JSON per tab)

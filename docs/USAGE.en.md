@@ -476,18 +476,20 @@ Choosing a **Visual style** tells the direction-writing LLM to keep every scene 
 
 ### Production agent (optional component)
 
-**YUZU Creator Agent** ([github.com/animede/yuzu-creator-agent](https://github.com/animede/yuzu-creator-agent)) drives the studio through conversation
-and can be installed as a studio component. Ask for a vertical music video from a song and an image, or for scene 4 to be redone as a wide shot at the window,
+**YUZU Creator Agent** drives the studio through conversation and, since v2.5.0, ships inside the supervisor (`creator_agent/`).
+Ask for a vertical music video from a song and an image, or for scene 4 to be redone as a wide shot at the window,
 and it runs material analysis → production → automatic quality review (using the face-check numbers) → retries. Every generating / modifying / deleting step goes
 through an approval card.
 
-- Install: setup asks "Install the production agent too?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question. The MCP server the agent drives (`agent/mcp_server.py`) needs the `mcp` package in the supervisor's own venv, so this step installs it too (if the agent page says "MCP 未接続 · 0 tools", run `setup --only agent` again).
-  It puts the agent (pinned version) and its Python environment (about 80MB, CPU only, no build) in `components/agent/` and writes `components/agent/config.toml`.
+- Enabling it: setup asks "Use the creator agent?" at the end (default yes); or `.\setup.bat --agent` / `--only agent` (`./setup.sh` on Linux); `--no-agent` skips the question.
+  The answer is written as `[components.agent] enabled` in `studio.local.toml` (you can set it to `true` / `false` by hand). The code is bundled and runs as a separate process in the supervisor's own venv, so **nothing extra is downloaded** (E4B is what the supervisor already uses; a larger LLM is chosen separately with `[llm] model`).
+  If a v2.4-or-earlier install exists in `components/agent/`, setup copies its `config.toml` settings into `[agent]` in `studio.local.toml`; the folder can be deleted (conversations live in `outputs/agent/` and keep working).
+- Settings: the agent's config file (`outputs/agent/config.toml`) is written by the supervisor on every start. To change it, use `[agent]` in `studio.local.toml`: `provider` (`"studio"` = share the bundled LLM / `"openai"` = your own LLM with `base_url` / `model` / `api_key_file`), `tools` (`auto` = all with 26B A4B, 18 in degraded mode / `full` / `core`), `thinking`, `vision_trust`, `stream`, `context_tokens`, `auto_approve`.
 - Use: the agent starts together with the supervisor ("YUZU Creator Agent" in the engine panel); the **Agent** button at the top right opens it in a new tab (http://127.0.0.1:8710).
 - LLM: by default it shares the supervisor's bundled LLM (`[llm]`) via `provider = "studio"` — the supervisor starts the LLM whenever the agent needs it. **The agent's baseline LLM is Gemma 4 26B A4B** (thinking on; experts live in RAM, so it runs on an 8GB-class GPU). When installing the agent, setup recommends a model from RAM and VRAM: 30GB+ RAM → 26B A4B, 8GB-class VRAM with 23GB+ RAM → 12B, otherwise E4B.
-  With less than 30GB RAM the agent **runs degraded on Gemma 4 E4B (or 12B)**: setup writes `tools = "core"` into the agent's `config.toml` (only the 18 production tools are offered; with all 43, E4B writes the call as prose and never makes it), the LLM's visual verdicts are advisory, single images are not reviewed automatically, and review records are coarser (4 of 8 scenes). A whole production (analysis → production → review on completion → redoing one scene → re-check) still gets through (measured 2026-12-03 on 16GB RAM). The agent's bottom-left panel says "verdicts advisory" in degraded mode.
-  To use your own LLM (another llama-server, or an external OpenAI-compatible API), set `provider = "openai"` and the endpoint in `components/agent/config.toml` (setup does not overwrite it).
-  The review needs a model that accepts image input; Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) was validated (see the agent repository's docs).
+  With less than 30GB RAM the agent **runs degraded on Gemma 4 E4B (or 12B)**: only the 18 production tools are offered to the LLM (`[agent] tools = auto`; with all 43, E4B writes the call as prose and never makes it), the LLM's visual verdicts are advisory, single images are not reviewed automatically, and review records are coarser (4 of 8 scenes). A whole production (analysis → production → review on completion → redoing one scene → re-check) still gets through (measured 2026-12-03 on 16GB RAM). The agent's bottom-left panel says "verdicts advisory" in degraded mode.
+  To use your own LLM (another llama-server, or an external OpenAI-compatible API), set `provider = "openai"` and the endpoint under `[agent]` in `studio.local.toml`.
+  The review needs a model that accepts image input; Gemma 4 26B A4B (IQ3_S, 8GB-VRAM tier, thinking on) was validated (see `creator_agent/docs/`).
 - Conversations and previews live in `outputs/agent/`. Port: `[components.agent] port` (default 8710).
 
 ### Face check (optional tool)

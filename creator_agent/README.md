@@ -1,3 +1,9 @@
+> **v2.5.0(2026-12-04)から、このエージェントは [YUZU Creator Studio](https://github.com/animede/h3-creator-studio) の `creator_agent/` に同梱されています。**
+> 管理役の setup で「制作エージェントを使いますか?」に はい(または `setup --agent`)と答えると、管理役が起動のたびに設定を書いて別プロセスとして起動します。
+> 設定の上書きは `studio.local.toml` の `[agent]`(docs/USAGE.md の「制作エージェント」)。別リポジトリ github.com/animede/yuzu-creator-agent は凍結(履歴はこちらに取り込み済み)。
+>
+> **Since v2.5.0 this agent ships inside [YUZU Creator Studio](https://github.com/animede/h3-creator-studio) as `creator_agent/`.** Answer "yes" to "Use the creator agent?" in the studio's setup (or `setup --agent`); the supervisor writes its config and starts it on every launch. Overrides go under `[agent]` in `studio.local.toml`. The separate repository is frozen (its history was imported here).
+
 # YUZU Creator Agent
 
 **日本語** | English below
@@ -17,12 +23,10 @@ LLM を待たせません。ヘッダーの **「おまかせ」** を ON にす
 
 ## 使い方
 
-**いちばん簡単な入れ方(Windows / Linux 共通)**: YUZU Creator Studio の setup で「制作エージェントも入れますか?」に はい(コマンドなら Windows は `.\setup.bat --agent`、Linux は `./setup.sh --agent`)。スタジオの `components/agent` に入り、設定も書かれ、スタジオを起動すると自動で立ち上がって画面右上の「エージェント」から開けます。LLM はスタジオの同梱 LLM を共有します。以下は、このリポジトリを単体で動かすときの手順です。
-
-1. YUZU Creator Studio を入れて起動しておく(http://127.0.0.1:8700)。
-2. `config.example.toml` を `config.toml` に写し、`[llm]`(接続先・モデル名・キーのファイル。スタジオの同梱 LLM を使うなら `provider = "studio"` だけ)と `[studio] root`(スタジオのフォルダ。Windows は `root = 'C:\\Users\\you\\h3-creator-studio'` のように `'` で囲む)を書く。
-3. Linux / macOS は `./run.sh`、Windows は `run.bat`(初回は uv で `.venv` を作る。uv が無ければ PowerShell で `irm https://astral.sh/uv/install.ps1 | iex`)。ブラウザで http://127.0.0.1:8710 を開く。`./run.sh doctor` / `run.bat doctor` で接続の診断。
-4. 縮退(Gemma 4 E4B / 12B)で使うときは、`config.toml` の `[llm]` に `tools = "core"` を書くと、LLM に出すツールを制作に要る 18 個に絞る(43 個だと E4B は呼び出しを本文に書くだけで呼ばない。studio の `setup --agent` は 26B 以外でこれを書く)。思考は `provider = "studio"` なら要求ごとに自動で ON(`thinking = "on"` で自分の llama-server でも)。履歴は LLM の文脈長(studio が返す。自分の LLM なら `context_tokens`)に収める。実測は [docs/llm-validation-20261203.md](docs/llm-validation-20261203.md)(E4B / 12B、RAM 16GB の PC)と [docs/llm-validation-20261202.md](docs/llm-validation-20261202.md)(26B A4B)。
+1. YUZU Creator Studio の setup で「制作エージェントを使いますか?」に はい(`setup --agent` でも)。追加のダウンロードはありません。
+2. 管理役を起動すると、エージェントも一緒に起動します。画面右上の **エージェント**(http://127.0.0.1:8710)で開きます。
+3. LLM は管理役の同梱 LLM を共有します(基準は Gemma 4 26B A4B。RAM 30GB 未満は E4B で縮退)。自分の LLM を使うなら `studio.local.toml` の `[agent]` に `provider = "openai"` と接続先を書きます。設定の一覧は `config.example.toml`(管理役が `outputs/agent/config.toml` に同じ形で書きます)。
+4. 開発者向け: テストは管理役の仮想環境で `cd creator_agent && ../.venv/bin/python -m pytest -q tests`(`pytest` と `pytest-asyncio` は `pip install -e ".[dev]"` で入る)。画面の検査は `node --test tests/*.test.mjs`。
 
 ## 仕組みと知識を分けて持つ
 
@@ -53,7 +57,7 @@ The agent is deliberately limited to "ask in natural language, see the results" 
   With less than 30GB RAM the agent **degrades** to Gemma 4 E4B (or 12B): 18 tools, the LLM's visual verdicts are advisory, review records are coarser ([docs/llm-validation-20261203.md](docs/llm-validation-20261203.md)).
 - Person identity is judged by the studio's deterministic **face check** (insightface), not by the LLM's eyes.
 
-**Setup**: the easiest way on Windows and Linux is the studio's own setup — answer yes to "install the creator agent?" (or `.\setup.bat --agent` / `./setup.sh --agent`); it lands in the studio's `components/agent`, gets its config written, starts with the studio and opens from the "Agent" button. Standalone: install and start YUZU Creator Studio; copy `config.example.toml` to `config.toml` (LLM endpoint, model id, key file, studio root — on Windows quote the path with `'...'`); `./run.sh` on Linux / macOS, `run.bat` on Windows (both create `.venv` with uv on first run; `doctor` as the argument checks the connection). In degraded mode (Gemma 4 E4B / 12B) set `tools = "core"` under `[llm]` to expose only the 18 production tools (with all 43, E4B writes the call as prose and never makes it; the studio's `setup --agent` writes this for every model but 26B). Thinking is turned on per request automatically with `provider = "studio"` (`thinking = "on"` for your own llama-server), and the history is kept within the LLM's context length (reported by the studio, or `context_tokens` for your own LLM). Measurements: [docs/llm-validation-20261203.md](docs/llm-validation-20261203.md) (E4B / 12B on a 16GB-RAM PC) and [docs/llm-validation-20261202.md](docs/llm-validation-20261202.md) (26B A4B).
+**Setup**: answer "yes" to "Use the creator agent?" in YUZU Creator Studio's setup (or `setup --agent`); nothing extra is downloaded. The agent starts with the supervisor and opens from the "Agent" button (http://127.0.0.1:8710). It shares the supervisor's bundled LLM (baseline Gemma 4 26B A4B; degraded to E4B below 30GB RAM); for your own LLM put `provider = "openai"` and the endpoint under `[agent]` in `studio.local.toml` (`config.example.toml` lists every key; the supervisor writes `outputs/agent/config.toml` in the same shape). Developers: `cd creator_agent && ../.venv/bin/python -m pytest -q tests` and `node --test tests/*.test.mjs`.
 
 **Code and knowledge are licensed separately**: `yuzu_agent/` is Apache-2.0; `skills/` (production workflow, direction writing, review rules,
 finishing) is CC BY-NC-SA 4.0 with an additional permission for natural persons, including sole proprietors, to use it commercially

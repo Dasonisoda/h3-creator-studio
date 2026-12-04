@@ -170,3 +170,7 @@ Python packages of the supervisor (.venv, from requirements.txt)
 
 Optional, only for the MCP server in agent/ (agent/requirements.txt)
   mcp (MCP Python SDK)  MIT
+
+creator_agent/skills/ (the creator agent's production know-how) is NOT under the Apache License.
+It is licensed under CC BY-NC-SA 4.0 with an additional permission for natural persons
+(including sole proprietors); see creator_agent/skills/LICENSE.md. The rest of creator_agent/ is Apache-2.0.

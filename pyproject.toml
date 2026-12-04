@@ -1,6 +1,6 @@
 [project]
 name = "yuzu-creator-studio"
-version = "2.4.4"
+version = "2.5.0"
 description = "MiniMax-H3 / H3-Image / ACE-Step / AivisSpeech を 1 つの画面から使う制作スタジオ(管理役)"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
@@ -15,10 +15,13 @@ dependencies = [
     "huggingface_hub",
     "py7zr",
     "multivolumefile",
+    "mcp>=2.3,<3",
+    "jsonschema>=4.23,<5",
 ]
 
 [project.optional-dependencies]
-agent = ["mcp>=2.3,<3"]          # agent/ の MCP サーバを使う人だけ(agent/requirements.txt と同じ)
+agent = []                       # v2.5.0 から mcp は本体の依存(creator_agent/ と agent/mcp_server.py)。古い手順との互換のために残す
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2"]      # creator_agent/tests(pytest)を動かす人だけ
 
 [tool.setuptools]
 packages = ["studio", "studio.handlers", "studio.mvtools"]

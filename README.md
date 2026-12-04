@@ -4,8 +4,9 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v2.4.4(2026-12-04 JST)** — 同梱 LLM の文脈長の既定を 32768 に(VRAM の増加は 0.3GB)。古い履歴を LLM に渡さなくなったらエージェントが知らせる。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
+**最新版: v2.5.0(2026-12-04 JST)** — 制作エージェントを管理役に同梱(`creator_agent/`)。別リポジトリ・固定コミット・別の Python 環境が無くなり、`git pull` → `setup` だけで更新できる。変更の履歴は [GitHub の commits](https://github.com/animede/h3-creator-studio/commits/main)、各版の告知文は [docs/release-notes/](docs/release-notes/)。
 
+- **v2.5.0**(2026-12-04): **制作エージェントを管理役に同梱**(`creator_agent/`、履歴ごと取り込み。github.com/animede/yuzu-creator-agent は凍結)。別リポジトリの固定コミット、別の Python 環境(80MB)、`mcp` の別導入が無くなり、Windows でも `git pull` → `setup --no-models` だけで更新できる。使うかどうかは `[components.agent] enabled`(setup の質問が書く。追加のダウンロードは無い)、設定の上書きは `studio.local.toml` の `[agent]`(エージェントの `config.toml` は管理役が起動のたびに書く)。v2.4 までの `components/agent` の設定は setup が写す
 - **v2.4.4**(2026-12-04): 同梱 LLM の文脈長の既定を 16384 → **32768**(Gemma 4 は窓つきの注意なので VRAM は E4B +0.27GB、26B A4B +0.34GB。26B は固定部分だけで約 1 万トークンあり、16k では履歴が 6k しか残らなかった)。会話が長くなって古いやりとりを LLM に渡さなくなったら、エージェントが一度だけ知らせ、新しい会話を勧める
 - **v2.4.3**(2026-12-04): 制作エージェントの位置づけを整理。**基準の LLM は Gemma 4 26B A4B**、RAM 30GB 未満の PC では E4B(12B)で縮退(判定は参考扱い、確認の記録は粗い)。画面は「言葉で頼めて、結果が見える」までに絞り、「もう 1 枚」「参照に使う」「テイク比較」のボタンは言葉を入力欄に入れるだけ(送るのはあなた、作るのは LLM)。setup は縮退になる PC でその旨を表示
 - **v2.4.2**(2026-12-04): 同梱 LLM を入れ替える(GPU 版 ↔ CPU 専用、級の変更、管理役の再起動)前に KV キャッシュを保存し、起動したら戻す(`[llm] save_kv`)。CPU で動くときの会話の読み込みが E4B で 31.7 秒 → 0.17 秒、26B A4B で 69 秒 → 0.5 秒。26B A4B のエキスパートを RAM に置く級では、VRAM に余裕があればまとめ読みを大きく(`-ub 2048`、読み込み約半分)。計測の記録は docs/llm-26b-tiers-20261204.md
@@ -48,7 +49,7 @@
 - **編集**: できた動画・画像・曲をつなぐ・切る・挿入する、色調・ズーム・パン・フェード、曲の差し替え。作った動画をつないで長い動画に仕上げられる。元に戻す / やり直す、プレビューつき(GPU 不要)。書き出しのときに **AI アップスケール**(2〜4 倍。Real-ESRGAN / RTX Video Super Resolution、任意導入)
 - **プロンプト強化・作詞・物語づくり**: 同梱 LLM(Gemma 4)が手伝う。画像を見て人物を説明し、曲を聞いて曲の内容を書く
 - **ギャラリーとプリセット**: 作ったものはすべてギャラリーに残り、タブをまたいでドラッグ&ドロップで使い回せる。入力欄の値はプリセットに保存できる
-- **制作エージェント**(任意): 会話でスタジオを動かす [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent) を `setup --agent` で部品として入れ、画面右上の「エージェント」で開く。生成は承認カードを通り、完成後は自動で品質確認(docs/USAGE.md の「制作エージェント」)
+- **制作エージェント**(任意): 会話でスタジオを動かす YUZU Creator Agent を同梱(`creator_agent/`)。setup で「使う」にすると画面右上の「エージェント」で開く(追加のダウンロードは無い)。生成は承認カードを通り、完成後は自動で品質確認(docs/USAGE.md の「制作エージェント」)
 
 ## 特徴
 
@@ -486,7 +487,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 | MiniMax-H3-Image | `components\minimax-h3-image-server` | `git pull` → `uv pip install --python .venv\Scripts\python.exe -r requirements-windows.txt`(Linux: `uv pip install --python .venv/bin/python -r requirements.txt`)→ モデルの更新があるときだけ `.venv\Scripts\python.exe scripts\prepare_models.py`(Linux: `.venv/bin/python scripts/prepare_models.py`) |
 | ACE-Step | `components\ACE-Step-1.5-fast` | `git pull` → `.\setup.bat --12gb`(Linux: `./setup.sh --12gb --no-client`)。XL モデルも入れているなら `--12gb` を外す |
 | AivisSpeech | `components\AivisSpeech-Engine` | git ではない(配布版)。フォルダを消して、Studio の `setup` をもう一度実行すると、取得し直す |
-| 制作エージェント | `components\agent` | 自分で `git pull` しない。Studio 自身の更新(下の `setup --no-models`)が、その版の固定のコミットに合わせ、設定に足りない行(`tools = "core"` など)を足す。単独なら `.\setup.bat --only agent`(Linux: `./setup.sh --only agent`) |
+| 制作エージェント | `creator_agent\`(同梱) | Studio 自身の更新(下の `git pull` → `setup --no-models`)で一緒に新しくなる。v2.4 までの `components\agent` は使わなくなったので消してよい |
 
 たとえば Windows で MiniMax-H3 を更新するなら:
 
@@ -589,6 +590,7 @@ h3-creator-studio/
 ├── run.bat / run.sh       管理役の起動
 ├── scripts/setup.py       エンジンの取り込み、環境とモデルの準備(エンジン自身のスクリプトを呼ぶ)
 ├── agent/                 AI エージェントから使う人向け(MCP サーバとスキル。任意。使わない人は不要)
+├── creator_agent/         同梱の制作エージェント(YUZU Creator Agent。会話で MCP を動かす。skills/ は CC BY-NC-SA)
 ├── studio/                管理役(FastAPI): エンジンの起動と停止、載せ替え、メモリ監視、ジョブ、LLM、MV・ショート動画の制作、編集
 ├── studio/mvtools/        MV・ショート動画の音声処理(ボーカル分離・シーン分割。components/mvtools の Python で動かす)
 ├── presets/               同梱のプリセット(タブごとの JSON)

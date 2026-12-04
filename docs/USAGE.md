@@ -476,17 +476,19 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 
 ### 制作エージェント(任意の部品)
 
-会話でスタジオを動かす **YUZU Creator Agent**([github.com/animede/yuzu-creator-agent](https://github.com/animede/yuzu-creator-agent))を、スタジオの部品として入れられる。
-「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、素材の解析 → 制作 → 完成後の品質確認(顔照合の数値も使う)→ やり直しまで進める。
+会話でスタジオを動かす **YUZU Creator Agent** は、v2.5.0 から管理役に同梱(`creator_agent/`)。
+「この曲とこの画像で縦の MV を作って」「シーン 4 を窓際の引きに直して」と頼むと、素材の解析 → 制作 → 完了後の品質確認(顔照合の数値も使う)→ やり直しまで進める。
 生成・変更・削除は必ず画面の承認カードを通る。
 
-- 入れ方: setup の最後に「制作エージェントも入れますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。エージェントが使う MCP サーバ(`agent/mcp_server.py`)の部品 `mcp` は管理役の仮想環境に要るので、このとき一緒に入れる(エージェントの画面で「MCP 未接続 · 0 tools」なら、`setup --only agent` をもう一度)。
-  `components/agent/` に本体(固定の版)と Python の環境(約 80MB、CPU だけ、ビルド不要)が入り、`components/agent/config.toml` を setup が書く。
+- 使う設定: setup の最後に「制作エージェントを使いますか?」と聞く(既定 はい)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
+  答えは `studio.local.toml` の `[components.agent] enabled` に書かれる(手で `true` / `false` にしてもよい)。コードは同梱で、管理役の仮想環境で別プロセスとして動くので、**追加のダウンロードは無い**(E4B は管理役が元々使う。大きい LLM は `[llm] model` で別に選ぶ)。
+  v2.4 までの別導入(`components/agent/`)があれば、setup がその `config.toml` の設定を `studio.local.toml` の `[agent]` に写す。フォルダは消してよい(会話は `outputs/agent/` にあり、そのまま使える)。
+- 設定: エージェントの設定ファイル(`outputs/agent/config.toml`)は管理役が起動のたびに書く。直すなら `studio.local.toml` の `[agent]`: `provider`(`"studio"` = 同梱 LLM を共有 / `"openai"` = 自分の LLM。`base_url` / `model` / `api_key_file`)、`tools`(`auto` = 26B A4B なら全部、縮退なら 18 個 / `full` / `core`)、`thinking`、`vision_trust`、`stream`、`context_tokens`、`auto_approve`。
 - 使い方: 管理役を起動すると、エージェントも一緒に起動する(エンジンの欄に「YUZU Creator Agent」)。画面右上の **エージェント** で新しいタブ(http://127.0.0.1:8710)が開く。
 - LLM: 既定では管理役の同梱 LLM(`[llm]`)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。**エージェントの基準の LLM は Gemma 4 26B A4B**(思考つき。エキスパートを RAM に置くので VRAM 8GB 級でも動く)。setup はエージェントを入れるときに RAM と VRAM から勧める(RAM 30GB 以上 → 26B A4B、VRAM 8GB 級以上かつ RAM 23GB 以上 → 12B、それ以外 → E4B)。
-  RAM 30GB 未満の PC では、エージェントは **Gemma 4 E4B(または 12B)で縮退して動く**: setup がエージェントの `config.toml` に `tools = "core"`(LLM に出すツールを制作に要る 18 個に絞る。43 個だと E4B は本文に書くだけで呼ばない)を書き、画像の判定は「参考」扱い、単発の画像は自動確認しない、品質確認の記録は粗い(8 シーン中 4 つ)。それでも一連の制作(素材解析 → 本制作 → 完了後の品質確認 → シーン単位のやり直し → 再確認)は通る(2026-12-03 実測、RAM 16GB)。縮退であることは、エージェントの左下(「判定は参考」)で分かる。
-  自分の LLM(別の llama-server、外部の OpenAI 互換 API)を使うなら、`components/agent/config.toml` の `[llm]` を `provider = "openai"` にして接続先を書く(setup を再実行しても上書きしない)。
-  品質確認には画像入力の効くモデルが要る。手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になった(エージェントのリポジトリの docs)。
+  RAM 30GB 未満の PC では、エージェントは **Gemma 4 E4B(または 12B)で縮退して動く**: LLM に出すツールを制作に要る 18 個に絞り(`[agent] tools = auto`。43 個だと E4B は本文に書くだけで呼ばない)、画像の判定は「参考」扱い、単発の画像は自動確認しない、品質確認の記録は粗い(8 シーン中 4 つ)。それでも一連の制作(素材解析 → 本制作 → 完了後の品質確認 → シーン単位のやり直し → 再確認)は通る(2026-12-03 実測、RAM 16GB)。縮退であることは、エージェントの左下(「判定は参考」)で分かる。
+  自分の LLM(別の llama-server、外部の OpenAI 互換 API)を使うなら、`studio.local.toml` の `[agent]` に `provider = "openai"` と接続先を書く。
+  品質確認には画像入力の効くモデルが要る。手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になった(`creator_agent/docs/`)。
 - 会話とプレビューは `outputs/agent/` に残る。ポートは `[components.agent] port`(既定 8710)。
 
 ### 顔照合(任意の道具)

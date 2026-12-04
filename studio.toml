@@ -28,12 +28,12 @@ repo = "AivisSpeech-Engine"
 port = 10101
 enabled = true
 
-# 制作エージェント(YUZU Creator Agent、github.com/animede/yuzu-creator-agent)。setup --agent で入る(無ければ「未導入」)。CPU だけ。
-# 画面右上の「エージェント」ボタンで開く。LLM は管理役の [llm] を共有する
+# 制作エージェント(YUZU Creator Agent)。コードは creator_agent/ に同梱(v2.5.0 で統合)。使うかどうかは enabled(setup の質問か setup --agent が
+# studio.local.toml に enabled = true を書く)。追加のダウンロードは無い(E4B は管理役が元々使う。大きい LLM は [llm] model で別に選ぶ)。CPU だけ。
+# 画面右上の「エージェント」ボタンで開く。LLM は管理役の [llm] を共有する。接続先などの上書きは [agent](docs/USAGE.md)
 [components.agent]
-repo = "agent"
 port = 8710
-enabled = true
+enabled = false
 
 # ライト版の部品(docs/LITE.md)。フォルダが無ければ「未導入」。[edition] の image / music で使うほうを選ぶ
 [components.sdcpp]

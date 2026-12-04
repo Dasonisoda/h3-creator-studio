@@ -178,26 +178,42 @@ if __name__ == "__main__":
 
 
 class AgentSpecTest(unittest.TestCase):
-    def test_agent_spec_and_installed_check(self):
-        import tempfile
+    def test_agent_spec_enabled_flag_and_generated_config(self):
+        import sys, tempfile
         from pathlib import Path
         from studio import components
         from studio.config import load_settings
         root = Path(tempfile.mkdtemp())
-        (root / "studio.toml").write_text('[components.agent]\nrepo = "agent"\nport = 8710\n', encoding="utf-8")
+        (root / "studio.toml").write_text('port = 8700\n[components.agent]\nport = 8710\nenabled = false\n', encoding="utf-8")
         cfg = load_settings(root)
-        spec = components.get_spec("agent", cfg)
-        self.assertEqual((spec.port, spec.uses_gpu, spec.health_path), (8710, False, "/"))
-        self.assertFalse(components.agent_installed(cfg))
-        with self.assertRaises(components.ComponentNotInstalled):
-            spec.build_command(spec.dir)
-        d = root / "components" / "agent"
-        (d / ".venv" / "bin").mkdir(parents=True)
-        (d / ".venv" / "bin" / "python").write_text("")
-        with self.assertRaises(components.ComponentNotInstalled):                   # config.toml が無い
-            spec.build_command(d)
-        (d / "config.toml").write_text("[studio]\n", encoding="utf-8")
+        self.assertFalse(components.agent_installed(cfg))                              # enabled = false: 部品として扱わない
+        self.assertNotIn("agent", components.all_specs(cfg))
+        (root / "studio.local.toml").write_text('[components.agent]\nenabled = true\n[agent]\nauto_approve = true\n', encoding="utf-8")
+        cfg = load_settings(root)
+        self.assertFalse(components.agent_installed(cfg))                              # creator_agent/ が無い
+        (root / "creator_agent" / "yuzu_agent").mkdir(parents=True)
+        (root / "creator_agent" / "yuzu_agent" / "__main__.py").write_text("")
         self.assertTrue(components.agent_installed(cfg))
-        self.assertEqual(spec.build_command(d)[1:], ["-m", "yuzu_agent"])
-        self.assertEqual(spec.env(d, 8710), {"YUZU_AGENT_CONFIG": str(d / "config.toml")})
-        self.assertIn("agent", components.all_specs(cfg))
+        spec = components.get_spec("agent", cfg)
+        self.assertEqual((spec.port, spec.uses_gpu, spec.health_path, spec.dir), (8710, False, "/", root / "creator_agent"))
+        cmd = spec.build_command(spec.dir)
+        self.assertEqual(cmd, [sys.executable, "-m", "yuzu_agent"])                    # 管理役の仮想環境で動く
+        env = spec.env(spec.dir, 8710)
+        self.assertEqual(env["YUZU_AGENT_CONFIG"], str(root / "outputs" / "agent" / "config.toml"))
+        self.assertEqual(env["PYTHONPATH"], str(root / "creator_agent"))
+        import tomllib
+        conf = tomllib.loads((root / "outputs" / "agent" / "config.toml").read_text(encoding="utf-8"))     # 起動のたびに書く
+        self.assertEqual((conf["llm"]["provider"], conf["llm"]["tools"], conf["app"]["auto_approve"], conf["app"]["port"]), ("studio", "core", True, 8710))
+        self.assertEqual(conf["studio"]["url"], "http://127.0.0.1:8700")
+        self.assertEqual(conf["app"]["data_dir"], str((root / "outputs" / "agent").resolve()))
+
+    def test_agent_tools_mode(self):
+        from studio import components
+        from studio.config import Settings
+        from pathlib import Path
+        self.assertEqual(components.agent_tools_mode(Settings({"llm": {"model": "e4b"}}, Path("/x"))), "core")
+        self.assertEqual(components.agent_tools_mode(Settings({"llm": {"model": "26b-a4b"}}, Path("/x"))), "full")
+        self.assertEqual(components.agent_tools_mode(Settings({"llm": {"model": "e4b"}, "agent": {"tools": "full"}}, Path("/x"))), "full")
+        self.assertEqual(components.agent_tools_mode(Settings({"agent": {"provider": "openai"}}, Path("/x"))), "full")   # 自分の LLM は全部
+        text = components.agent_config_text(Settings({"agent": {"provider": "openai", "base_url": "http://x/v1", "model": "m", "api_key_file": "~/k"}}, Path("/x")))
+        self.assertIn('base_url = "http://x/v1"', text)

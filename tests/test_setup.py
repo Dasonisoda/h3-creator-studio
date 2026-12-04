@@ -571,35 +571,21 @@ class UpscaleToolsTest(unittest.TestCase):
         (root / "studio.local.toml").write_text('[llm]\nmodel = "e4b"\n', encoding="utf-8")
         self.assertTrue(S.local_llm_model_written(root))
 
-    def test_agent_config_text_points_at_the_studio(self):
-        import tempfile
-        from studio.config import load_settings
-        root = Path(tempfile.mkdtemp())
-        (root / "studio.toml").write_text('port = 8700\n[components.agent]\nrepo = "agent"\nport = 8710\n', encoding="utf-8")
-        text = S.agent_config_text(load_settings(root), "linux")
-        self.assertIn('provider = "studio"', text)
-        self.assertIn(f"root = '{root.resolve()}'", text)
-        self.assertIn('url = "http://127.0.0.1:8700"', text)
-        self.assertIn("port = 8710", text)
-        self.assertIn(f"data_dir = '{(root / 'outputs' / 'agent').resolve()}'", text)
-        import tomllib
-        self.assertEqual(tomllib.loads(text)["llm"]["tools"], "core")                 # 小さい LLM(E4B / 12B)は 18 個に絞る
-        (root / "studio.local.toml").write_text('[llm]\nmodel = "26b-a4b"\n', encoding="utf-8")
-        self.assertNotIn("tools", S.agent_config_text(load_settings(root), "linux"))  # 26B A4B は全部
-
-    def test_migrate_agent_config_adds_core_tools_once(self):
+    def test_setup_agent_enables_and_migrates_the_old_install(self):
         import tempfile, tomllib
         from studio.config import load_settings
         root = Path(tempfile.mkdtemp())
-        (root / "studio.toml").write_text('port = 8700\n', encoding="utf-8")
-        cfg = load_settings(root)
-        conf = root / "config.toml"
-        conf.write_text('# setup --agent が書いた設定(YUZU Creator Agent)。\n\n[llm]\nprovider = "studio"\ntimeout_seconds = 600\n\n[studio]\nroot = "x"\nurl = "u"\n', encoding="utf-8")
-        self.assertTrue(S.migrate_agent_config(conf, cfg))
-        self.assertEqual(tomllib.loads(conf.read_text(encoding="utf-8"))["llm"]["tools"], "core")
-        self.assertFalse(S.migrate_agent_config(conf, cfg))                           # 2 回目は足さない
-        conf.write_text('[llm]\nprovider = "studio"\n[studio]\nroot = "x"\nurl = "u"\n', encoding="utf-8")
-        self.assertFalse(S.migrate_agent_config(conf, cfg))                           # 利用者が書いた設定には触らない
+        (root / "studio.toml").write_text('port = 8700\n[components.agent]\nport = 8710\nenabled = false\n', encoding="utf-8")
+        (root / "creator_agent" / "yuzu_agent").mkdir(parents=True); (root / "creator_agent" / "yuzu_agent" / "__main__.py").write_text("")
+        old = root / "components" / "agent"; old.mkdir(parents=True)
+        (old / "config.toml").write_text('[llm]\nprovider = "openai"\ntools = "core"\nbase_url = "http://x/v1"\n[app]\nauto_approve = true\n', encoding="utf-8")
+        (root / "studio.local.toml").write_text('[agent]\nbase_url = "http://mine/v1"\n', encoding="utf-8")      # 利用者が書いた値は触らない
+        self.assertTrue(S.setup_agent(load_settings(root), "linux"))
+        local = tomllib.loads((root / "studio.local.toml").read_text(encoding="utf-8"))
+        self.assertTrue(local["components"]["agent"]["enabled"])
+        self.assertEqual(local["agent"], {"base_url": "http://mine/v1", "provider": "openai", "tools": "core", "auto_approve": True})
+        self.assertTrue((root / "outputs" / "agent").is_dir())
+        self.assertEqual(S.migrate_old_agent(load_settings(root)), [])                 # 2 回目は写さない
 
     def test_tiny_png_is_a_valid_image(self):
         from PIL import Image

@@ -318,12 +318,13 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
                     uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=180)
         spec.build_command = lambda dd: _aivis_command(dd, spec.port)
     elif name == "agent":
-        # 制作エージェント(YUZU Creator Agent、github.com/animede/yuzu-creator-agent)。setup --agent で components/agent に入る。CPU だけ。
-        # /api/ は専用のヘッダが要るので、健康確認は画面(/)で見る。設定(config.toml)は setup が書き、studio の LLM を使う(provider = "studio")
+        # 制作エージェント(YUZU Creator Agent)。v2.5.0 からコードは creator_agent/ に同梱、管理役の仮想環境で別プロセスとして動く。CPU だけ。
+        # /api/ は専用のヘッダが要るので、健康確認は画面(/)で見る。設定(outputs/agent/config.toml)は起動のたびに管理役が書く([agent] で上書き)
+        d = agent_code_dir(cfg)
         spec = make("YUZU Creator Agent(制作エージェント)", 8710, health_path="/", health_ok=lambda j: True,
                     uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=120)
-        spec.build_command = lambda dd: _agent_command(dd)
-        spec.env = lambda dd, p: {"YUZU_AGENT_CONFIG": str(dd / "config.toml")}
+        spec.build_command = lambda dd: _agent_command(cfg)
+        spec.env = lambda dd, p: {"YUZU_AGENT_CONFIG": str(agent_config_path(cfg)), "PYTHONPATH": str(agent_code_dir(cfg))}
     else:
         raise KeyError(f"未知のエンジン: {name}")
     return spec
@@ -334,18 +335,73 @@ def all_specs(cfg: Settings = None) -> dict:
     return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp", "acecpp", "agent")}
 
 
+AGENT_DATA_SUB = "outputs/agent"       # 会話・プレビュー・設定の置き場所(管理役の outputs の下)
+
+
+def agent_code_dir(cfg: Settings = None) -> Path:
+    return Path((cfg or default_settings).root) / "creator_agent"
+
+
+def agent_config_path(cfg: Settings = None) -> Path:
+    return Path((cfg or default_settings).root) / AGENT_DATA_SUB / "config.toml"
+
+
 def agent_installed(cfg: Settings = None) -> bool:
-    """制作エージェントが入っているか(フォルダ・venv の Python・setup が書いた config.toml がそろっている)。"""
+    """制作エージェントを使う設定か([components.agent] enabled = true。setup の質問か setup --agent が書く)。コードは同梱なので、それだけ。"""
     cfg = cfg or default_settings
-    d = cfg.component_dir("agent")
-    return d.is_dir() and mv_audio.venv_python(d / ".venv").is_file() and (d / "config.toml").is_file()
+    return "agent" in cfg.component_names() and (agent_code_dir(cfg) / "yuzu_agent" / "__main__.py").is_file()
 
 
-def _agent_command(d: Path) -> list:
-    _require_dir("agent", d)
-    py = mv_audio.venv_python(d / ".venv")
-    if not py.is_file():
-        raise ComponentNotInstalled("agent", f"{d} に .venv がありません。setup --agent で入れてください。")
-    if not (d / "config.toml").is_file():
-        raise ComponentNotInstalled("agent", f"{d}/config.toml がありません。setup --agent で作られます。")
-    return [str(py), "-m", "yuzu_agent"]
+def agent_tools_mode(cfg: Settings) -> str:
+    """LLM に出すツールの数。[agent] tools = auto なら、同梱 LLM が 26B A4B のとき全部、それ以外(縮退)は制作に要る 18 個
+    (2026-12-03 の実測: 43 個だと E4B は create_music_video を本文に書くだけで呼ばない)。自分の LLM(provider = openai)なら全部。"""
+    mode = str(cfg.agent.get("tools") or "auto").strip().lower()
+    if mode in ("full", "core"):
+        return mode
+    if str(cfg.agent.get("provider") or "studio") != "studio":
+        return "full"
+    return "full" if str(cfg.llm.get("model") or "e4b") == "26b-a4b" else "core"
+
+
+def _toml(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    return "'" + str(v).replace("'", "''") + "'" if "\\" in str(v) else '"' + str(v).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def agent_config_text(cfg: Settings) -> str:
+    """制作エージェントの config.toml(起動のたびに管理役が書く。手で直しても次の起動で上書きされる: 上書きは studio.local.toml の [agent])。"""
+    a = cfg.agent
+    root = str(Path(cfg.root).resolve())
+    data = str((Path(cfg.root) / AGENT_DATA_SUB).resolve())
+    lines = ["# 管理役(YUZU Creator Studio)が起動のたびに書く設定。直すなら studio.local.toml の [agent](docs/USAGE.md)。", "",
+             "[llm]", f"provider = {_toml(a['provider'])}", f"tools = {_toml(agent_tools_mode(cfg))}",
+             f"thinking = {_toml(a['thinking'])}", f"vision_trust = {_toml(a['vision_trust'])}", f"stream = {_toml(bool(a['stream']))}",
+             f"context_tokens = {int(a['context_tokens'] or 0)}", f"timeout_seconds = {int(a['timeout_seconds'])}",
+             f"max_tokens = {int(a['max_tokens'])}", f"retry_max_tokens = {int(a['retry_max_tokens'])}"]
+    if str(a["provider"]) != "studio":
+        lines += [f"base_url = {_toml(a['base_url'])}", f"model = {_toml(a['model'])}", f"api_key_file = {_toml(a['api_key_file'])}"]
+    lines += ["", "[studio]", f"root = {_toml(root)}", f"url = {_toml(f'http://127.0.0.1:{cfg.port}')}", "",
+              "[app]", f"port = {cfg.component_port('agent', 8710)}", f"data_dir = {_toml(data)}", f"auto_approve = {_toml(bool(a['auto_approve']))}", ""]
+    return "\n".join(lines)
+
+
+def write_agent_config(cfg: Settings) -> Path:
+    p = agent_config_path(cfg)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(agent_config_text(cfg), encoding="utf-8")
+    return p
+
+
+def _agent_command(cfg: Settings) -> list:
+    code = agent_code_dir(cfg) / "yuzu_agent" / "__main__.py"
+    if not code.is_file():
+        raise ComponentNotInstalled("agent", f"{code.parent} がありません(creator_agent/ は管理役に同梱。git pull で取り直してください)。")
+    try:
+        import mcp, jsonschema  # noqa: F401  管理役の仮想環境に要る(requirements.txt。古い環境なら setup --no-models で入る)
+    except ImportError as e:
+        raise ComponentNotInstalled("agent", f"管理役の Python 環境に {e.name} がありません。setup --no-models を実行してください。")
+    write_agent_config(cfg)
+    return [sys.executable, "-m", "yuzu_agent"]

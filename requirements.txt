@@ -8,3 +8,5 @@ huggingface_hub
 tomli; python_version < "3.11"
 py7zr
 multivolumefile
+mcp>=2.3,<3
+jsonschema>=4.23,<5

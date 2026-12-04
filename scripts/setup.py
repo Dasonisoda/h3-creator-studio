@@ -88,9 +88,7 @@ UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr
                    "facecheck": "facecheck",      # facecheck は拡大でなく顔照合(studio/facecheck.py)だが、同じ「任意の道具」として扱う
                    "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
-AGENT_REPO_URL = "https://github.com/animede/yuzu-creator-agent.git"
-AGENT_COMMIT = "702874a642c8666f77c30bdf630d7420a9b4b230"
-AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)
+AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)。コードは creator_agent/ に同梱(v2.5.0)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
 RTXVSR_TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 RTXVSR_TORCH = ["torch==2.11.0"]                     # Blackwell(sm_120)まで動く CUDA 12.8 版。この組み合わせで実機確認(2026-11-29)
@@ -1675,79 +1673,54 @@ def setup_seedvr2(cfg: Settings, plat: str = None, smi: Callable = None, run: Ca
     return True
 
 
-def agent_config_text(cfg: Settings, plat: str = None) -> str:
-    """制作エージェントの config.toml(setup が書く)。LLM は studio の同梱 LLM(provider = "studio")、studio の場所とポートは設定から。"""
-    root = str(Path(cfg.root).resolve())
-    data = str((Path(cfg.root) / AGENT_DATA_SUB).resolve())
-    port = cfg.component_port("agent", 8710)
-    return (f"# setup --agent が書いた設定(YUZU Creator Agent)。LLM は YUZU Creator Studio の同梱 LLM を使う。\n"
-            f"# 自分の LLM を使うなら provider を \"openai\" にして base_url / model / api_key_file を書く(setup を再実行しても上書きしない)。\n\n"
-            f"[llm]\nprovider = \"studio\"\n{agent_tools_line(cfg)}timeout_seconds = 600\nmax_tokens = 8192\nretry_max_tokens = 16384\n\n"
-            f"[studio]\nroot = '{root}'\nurl = \"http://127.0.0.1:{cfg.port}\"\n\n"
-            f"[app]\nport = {port}\ndata_dir = '{data}'\n")
+AGENT_KEYS = ("provider", "base_url", "model", "api_key_file", "tools", "thinking", "vision_trust", "stream", "context_tokens", "auto_approve")
 
 
-def agent_tools_line(cfg: Settings) -> str:
-    """同梱 LLM が小さい(E4B / 12B)ときは、エージェントが LLM に出すツールを制作に要る 18 個に絞る(2026-12-03 の実測: 43 個だと
-    E4B は create_music_video を本文に書くだけで呼ばない。18 個なら呼ぶ)。26B A4B は全部で正確なので絞らない。"""
-    return "" if str(cfg.llm.get("model") or "e4b") == "26b-a4b" else "tools = \"core\"          # 小さい LLM 向けに 18 個に絞る(26B A4B なら消してよい)\n"
-
-
-def migrate_agent_config(conf: Path, cfg: Settings) -> bool:
-    """setup が書いた既存の config.toml に tools = "core" が無ければ足す(2.1.x 以前の setup --agent は書いていなかった)。
-    利用者が書き換えた設定(先頭の印が無い)には触らない。足したら True。"""
+def migrate_old_agent(cfg: Settings) -> list:
+    """v2.4 までの components/agent/config.toml(別リポジトリの時代)を studio.local.toml の [agent] に写す(既定と違う値だけ)。写したキーを返す。"""
+    old = cfg.component_dir("agent") / "config.toml"
+    if not old.is_file() or str(cfg.component_dir("agent").name) == "creator_agent":
+        return []
     try:
-        text = conf.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    line = agent_tools_line(cfg)
-    if not text.startswith("# setup --agent が書いた設定") or not line or re.search(r"^\s*tools\s*=", text, re.M) or 'provider = "studio"\n' not in text:
-        return False
-    conf.write_text(text.replace('provider = "studio"\n', 'provider = "studio"\n' + line, 1), encoding="utf-8")
-    return True
+        import tomllib
+        with old.open("rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError):
+        return []
+    from studio.config import AGENT_DEFAULTS
+    local = Path(cfg.root) / "studio.local.toml"
+    try:
+        with local.open("rb") as f:
+            written = tomllib.load(f).get("agent", {})          # 利用者がもう書いているキーは触らない
+    except (OSError, ValueError):
+        written = {}
+    moved = []
+    merged = {**data.get("llm", {}), **{k: v for k, v in data.get("app", {}).items() if k == "auto_approve"}}
+    for key in AGENT_KEYS:
+        if key in merged and merged[key] != AGENT_DEFAULTS.get(key) and key not in written:
+            if write_local_value(Path(cfg.root) / "studio.local.toml", "[agent]", key, toml_string(merged[key]) if isinstance(merged[key], str) else
+                                 ("true" if merged[key] is True else "false" if merged[key] is False else str(merged[key]))):
+                moved.append(key)
+    return moved
 
 
 def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run) -> bool:
-    """制作エージェント(YUZU Creator Agent)を components/agent に入れる: git clone(固定のコミット)→ uv venv → uv sync → config.toml。
-    純 Python なので Windows でもビルドは要らない。LLM は studio の同梱 LLM を使う。"""
-    from studio import mv_audio
-    d = cfg.component_dir("agent")
-    py = mv_audio.venv_python(d / ".venv", plat)
-    if not ensure_uv_on_path():
-        say("uv が見つかりません。setup.sh / setup.bat から実行してください(uv を入れます)。")
+    """制作エージェント(YUZU Creator Agent)を使う設定にする。コードは creator_agent/ に同梱(v2.5.0)で、管理役の仮想環境で動くので、
+    入れるものは無い。[components.agent] enabled = true を studio.local.toml に書き、会話の置き場所を作る。v2.4 までの別導入があれば設定を写す。"""
+    from studio import components
+    code = components.agent_code_dir(cfg) / "yuzu_agent" / "__main__.py"
+    if not code.is_file():
+        say(f"  creator_agent/ が見つかりません({code.parent})。git pull で取り直してください")
         return False
-    if not d.is_dir():
-        say("  ※ 約 80MB のダウンロード(エージェントの本体と Python の依存)。数分で終わります")
-        if not git_clone(AGENT_REPO_URL, d):
-            return False
-    head = git_head(d, run)
-    if head != AGENT_COMMIT:
-        for step in (Step("agent: 固定の版の取得(git fetch)", ["git", "fetch", "--quiet", "origin"]),
-                     Step(f"agent: 固定の版({AGENT_COMMIT[:7]})に合わせる(git checkout)", ["git", "checkout", "--quiet", AGENT_COMMIT])):
-            if not run_step(step, d):
-                return False
-    if not py.is_file():
-        if not run_step(Step("agent: 仮想環境の作成(uv venv)", ["uv", "venv", "--python", "3.12", ".venv"]), d):
-            return False
-    if not run_step(Step("agent: 依存パッケージ(uv sync --frozen --no-dev)", ["uv", "sync", "--frozen", "--no-dev"]), d):
-        return False
-    # エージェントは studio の MCP サーバ(agent/mcp_server.py)を studio の仮想環境で起動する。その mcp パッケージは任意の extra なので、ここで入れる
-    # (2026-12-03: Windows で setup --agent しても MCP が「未接続」だった。この PC では手で入れてあったので気づかなかった)
-    studio_py = mv_audio.venv_python(Path(cfg.root) / ".venv", plat)
-    if studio_py.is_file():
-        if not run_step(Step("agent: 管理役の MCP の部品(mcp)の導入(uv pip install -r agent/requirements.txt)",
-                             ["uv", "pip", "install", "--python", str(studio_py), "-r", str(Path(cfg.root) / "agent" / "requirements.txt")]), Path(cfg.root)):
-            return False
-    else:
-        say(f"  ※ 管理役の仮想環境({studio_py})が無いので、MCP の部品(mcp)は入れていません。setup を最後まで通してから、もう一度 setup --only agent を実行してください")
-    conf = d / "config.toml"
-    if conf.is_file():
-        say(f"  設定はそのまま使います: {conf}" + ("(tools = \"core\" を足しました)" if migrate_agent_config(conf, cfg) else ""))
-    else:
-        conf.write_text(agent_config_text(cfg, plat), encoding="utf-8")
-        say(f"  設定を書きました: {conf}(LLM は studio の同梱 LLM)")
+    if write_local_value(Path(cfg.root) / "studio.local.toml", "[components.agent]", "enabled", "true"):
+        say("  [components.agent] enabled = true を studio.local.toml に書きました")
+    moved = migrate_old_agent(cfg)
+    if moved:
+        say(f"  以前の components/agent/config.toml の設定を studio.local.toml の [agent] に写しました: {', '.join(moved)}(components/agent は消してよい)")
+    elif (cfg.component_dir("agent") / ".venv").is_dir():
+        say("  以前の別導入(components/agent)は使わなくなりました。フォルダは消してよい(会話は outputs/agent にあり、そのまま使える)")
     (Path(cfg.root) / AGENT_DATA_SUB).mkdir(parents=True, exist_ok=True)
-    say(f"  入りました: {d}(管理役を起動すると、画面右上の「エージェント」から開けます)")
+    say("  使えます(追加のダウンロードはありません)。管理役を起動すると、画面右上の「エージェント」から開けます")
     return True
 
 
@@ -1785,7 +1758,7 @@ def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> b
         say(f"\n>>> 顔照合の道具(置き場所 {facecheck.tools_dir(cfg)})")
         return setup_facecheck(cfg)
     if method == "agent":
-        say(f"\n>>> 制作エージェント(YUZU Creator Agent、置き場所 {cfg.component_dir('agent')})")
+        say("\n>>> 制作エージェント(YUZU Creator Agent、同梱の creator_agent/)")
         return setup_agent(cfg)
     say(f"\n>>> 編集タブの AI 拡大の道具: {upscale.METHODS[method]['ja']}(置き場所 {upscale.tools_dir(cfg)})")
     if method == "realesrgan":
@@ -1879,8 +1852,7 @@ def print_summary(cfg: Settings, selected: list, mv: Optional[bool] = None, ups:
         from studio import facecheck
         for method, ok in ups.items():
             if method == "agent":
-                say(f"  {'agent':8} 制作エージェント(YUZU Creator Agent。画面右上の「エージェント」)")
-                say(f"           場所: {cfg.component_dir('agent')}")
+                say(f"  {'agent':8} 制作エージェント(YUZU Creator Agent。画面右上の「エージェント」。会話は {AGENT_DATA_SUB})")
             elif method == "facecheck":
                 say(f"  {'facecheck':8} 顔照合の道具(MV・ショート動画の人物の同一性)")
                 say(f"           場所: {facecheck.tools_dir(cfg)}")
@@ -1914,7 +1886,7 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--lite", action="store_true", help="ライト版を入れる(docs/LITE.md。小さな重みと C++ のエンジン、約 55GB)。"
                                                       "オプション無しでも、小さな PC には自動でライト版をすすめる")
     p.add_argument("--full", action="store_true", help="フル版を入れる(ライト版をすすめられても聞かずに)")
-    p.add_argument("--agent", action="store_true", help="制作エージェント(YUZU Creator Agent、約 80MB。画面右上の「エージェント」)も入れる。"
+    p.add_argument("--agent", action="store_true", help="制作エージェント(YUZU Creator Agent。コードは同梱、追加のダウンロード無し。画面右上の「エージェント」)も入れる。"
                                                        "オプション無しでも、エンジンを入れるときに聞く")
     p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
     p.add_argument("--llm-model", default="", choices=["", "e4b", "12b", "26b-a4b"],
@@ -2013,12 +1985,10 @@ def _main(argv: list = None) -> int:
     if not args.only.strip() and not args.no_agent and "agent" not in ups and not args.shortcut and not args.refresh_storage:
         from studio.components import agent_installed
         if agent_installed(cfg):
-            # 入っているなら聞かずに、この版が固定しているコミットに合わせる(git pull → setup の更新の流れで、エージェントも新しくなる)
-            say("制作エージェント(YUZU Creator Agent)は入っているので、この版の固定のコミットに合わせます(--no-agent で触らない)。")
-            ups.append("agent")
+            ups.append("agent")          # 使う設定になっている: 以前の別導入があれば設定を写す(setup_agent)。聞かない
         else:
-            say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(約 80MB、CPU だけ。画面右上の「エージェント」で開く)。")
-            if ask_yes("  制作エージェントも入れますか?", default=True):
+            say("制作エージェント(YUZU Creator Agent): 会話でスタジオを動かす部品です(コードは同梱、追加のダウンロードはありません。CPU だけ。画面右上の「エージェント」で開く)。")
+            if ask_yes("  制作エージェントを使いますか?", default=True):
                 ups.append("agent")
     # 同梱 LLM は RAM と VRAM の両方を見て勧める(recommend_llm_model)。エージェントを入れるときだけ、まだ [llm] model を書いていない PC で 1 回聞く
     # (n と答えたら e4b を書いて、次から聞かない)。小さい PC は E4B のまま = 今までどおり
