@@ -1,4 +1,5 @@
 
+import json
 import pytest
 
 
@@ -105,3 +106,53 @@ def test_model_label_for_the_connection_panel(tmp_path):
     assert llm.model_label == "Gemma 4 E4B" and llm.context_tokens == 16384
     cfg.write_text('[llm]\nbase_url = "http://x/v1"\nmodel = "qwen"\napi_key_file = "k"\n' + base, encoding="utf-8")
     assert LLM(Config.load(cfg)).model_label == "qwen"
+
+
+def _llm(tmp_path):
+    from yuzu_agent.config import Config
+    from yuzu_agent.llm import LLM
+    cfg = tmp_path / "config.toml"
+    (tmp_path / "k").write_text("test-key-1234567890")
+    cfg.write_text('[llm]\nbase_url = "http://llm.test/v1"\nmodel = "m"\napi_key_file = "' + str(tmp_path / "k") + '"\n[studio]\nroot = "'
+                   + str(tmp_path) + '"\nurl = "http://127.0.0.1:8700"\n', encoding="utf-8")
+    return LLM(Config.load(cfg))
+
+
+async def test_streamed_reply_is_reassembled_with_tool_calls(tmp_path):
+    """stream の返事: 本文と思考を on_delta で流しながら、tool_calls を index ごとに組み直して、stream なしと同じ形で返す。"""
+    import httpx
+    llm = _llm(tmp_path)
+    chunks = [{"choices": [{"delta": {"reasoning_content": "考え中"}}]},
+              {"choices": [{"delta": {"content": "承知"}}]}, {"choices": [{"delta": {"content": "しました。"}}]},
+              {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "generate_image", "arguments": "{\"pro"}}]}}]},
+              {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "mpt\": \"apple\"}"}}]}}]},
+              {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}]
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    seen = []
+
+    def handler(request):
+        assert json.loads(request.content)["stream"] is True
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+    llm._transport = httpx.MockTransport(handler)
+    answer = await llm.complete([{"role": "user", "content": "x"}], [], on_delta=lambda k, t: seen.append((k, t)))
+    assert answer["content"] == "承知しました。"
+    assert answer["tool_calls"] == [{"id": "c1", "type": "function", "function": {"name": "generate_image", "arguments": "{\"prompt\": \"apple\"}"}}]
+    assert ("reasoning", "考え中") in seen and ("content", "しました。") in seen
+
+
+async def test_stream_falls_back_when_the_server_refuses_it(tmp_path):
+    """stream を受け付けない接続先(HTTP エラー)なら、stream なしで送り直し、以後は stream を使わない。"""
+    import httpx
+    llm = _llm(tmp_path)
+    sent = []
+
+    def handler(request):
+        streaming = json.loads(request.content).get("stream", False)
+        sent.append(streaming)
+        if streaming:
+            return httpx.Response(400, json={"error": "stream not supported"})
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]})
+    llm._transport = httpx.MockTransport(handler)
+    assert (await llm.complete([], [], on_delta=lambda k, t: None))["content"] == "ok"
+    assert (await llm.complete([], [], on_delta=lambda k, t: None))["content"] == "ok"
+    assert sent == [True, False, False]

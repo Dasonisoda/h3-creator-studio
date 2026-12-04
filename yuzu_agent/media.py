@@ -9,6 +9,33 @@ from pathlib import Path
 from .store import uid
 
 
+def trace_origins(events):
+    """job_id / project_id → (それを始めたツール, 引数)。tool_start の直後の tool_result で結びつける(完成品の「指示」「もう 1 枚」、単発の自動確認に使う)。"""
+    decoder = json.JSONDecoder()
+    origins, last_start = {}, {}
+    for event in events:
+        if event.get('kind') == 'tool_start' and isinstance(event.get('args'),dict):
+            last_start[event.get('name')] = event['args']
+            continue
+        if event.get('kind') != 'tool_result':
+            continue
+        try:
+            data,_ = decoder.raw_decode(event.get('text','').lstrip())
+        except (ValueError,TypeError):
+            continue
+        if isinstance(data,dict):
+            origin = data.get('project_id') or data.get('job_id')
+            args = last_start.get(event.get('name'))
+            if origin and args is not None and origin not in origins:
+                origins[origin] = (event['name'], args)
+    return origins
+
+
+def origin_text(args):
+    text = args.get('prompt') or args.get('direction') or args.get('concept') or args.get('story')
+    return text.strip() if isinstance(text,str) and text.strip() else None
+
+
 class Media:
     def __init__(self, config, store):
         self.config, self.store = config, store
@@ -89,24 +116,17 @@ class Media:
         # Recover finished originals from old history without rerunning an LLM or any generation.
         # Also remember which prompt / direction each job or project came from (the tool_start right before its tool_result), so the
         # finished card can say what it is (2026-12-03: the user mistook the previous output for the result of a new request).
+        # origins also keeps the tool and its arguments, so the finished card can offer "one more" with the same settings (server-side only).
         decoder = json.JSONDecoder()
-        prompts, last_start = {}, {}
+        origins = trace_origins(snapshot.get('events',[]))
+        prompts = {origin: origin_text(args) for origin, (_, args) in origins.items() if origin_text(args)}
         for event in snapshot.get('events',[]):
-            if event.get('kind') == 'tool_start' and isinstance(event.get('args'),dict):
-                text = event['args'].get('prompt') or event['args'].get('direction') or event['args'].get('concept') or event['args'].get('story')
-                if isinstance(text,str) and text.strip():
-                    last_start[event.get('name')] = text.strip()
-                continue
             if event.get('kind') != 'tool_result':
                 continue
             try:
                 data,_ = decoder.raw_decode(event.get('text','').lstrip())
             except (ValueError,TypeError):
                 continue
-            if isinstance(data,dict):
-                origin = data.get('project_id') or data.get('job_id')
-                if origin and event.get('name') in last_start and origin not in prompts:
-                    prompts[origin] = last_start[event['name']]
             collect(data)
         for watch in snapshot.get('watches',[]):
             collect(watch['data'])
@@ -115,6 +135,10 @@ class Media:
         for item in reversed(list(outputs.values())):
             if item['url'] not in seen:
                 item['prompt'] = prompts.get(item['origin_id'])
+                tool, args = origins.get(item['origin_id'], (None, None))
+                # 同じ設定でもう 1 枚 / 1 本(seed だけ変える)が使えるのは、単発の生成だけ(MV・ショートは retry_scene で直す)
+                item['again'] = {'generate_image': 'image', 'generate_video': 'video'}.get(tool) if not item['assembled'] else None
+                item['_origin'] = (tool, args) if item['again'] else None
                 result.append(item)
                 seen.add(item['url'])
         return result

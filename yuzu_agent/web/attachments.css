@@ -7,3 +7,6 @@
 
 .finished.stale{opacity:.62}.finished-prompt{margin-top:6px;overflow-wrap:anywhere}
 .finished-card.flash{animation:finished-flash 2.4s ease-out 1}@keyframes finished-flash{0%{box-shadow:0 0 0 4px #c9dc6a}70%{box-shadow:0 0 0 4px #c9dc6a}100%{box-shadow:none}}
+.finished-links button{padding:6px 12px;font-size:12px}
+.finished-links{flex-wrap:wrap;align-items:center}
+.event.draft .prose{white-space:pre-wrap;opacity:.8}.event.draft .speaker::after{content:" ▍";animation:draft-blink 1s steps(2) infinite}@keyframes draft-blink{50%{opacity:0}}

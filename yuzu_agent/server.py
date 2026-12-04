@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 import mimetypes
+import random
 import json
 import httpx
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ from .production import tool_summary
 class ChatInput(BaseModel):
     text: str = Field(min_length=1, max_length=12000)
     attachment_ids: list[str] = Field(default_factory=list, max_length=12)
+    lang: str | None = Field(default=None, pattern="^(ja|en)$")      # 画面の言語。en なら LLM は英語で返事をする
 
 
 STATIC_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json",
@@ -50,6 +52,18 @@ def register_mimetypes():
     app.js(type="module")が「Strict MIME type checking」で読み込まれず、送信しても何も起きなかった(2026-12-03)。"""
     for ext, mime in STATIC_TYPES.items():
         mimetypes.add_type(mime, ext)
+
+
+class OutputRef(BaseModel):
+    url: str = Field(min_length=1, max_length=200)
+
+
+class RenameInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+class ReviewInput(BaseModel):
+    mode: str = Field(pattern="^(auto|on|off)$")
 
 
 class AutoInput(BaseModel):
@@ -130,6 +144,7 @@ def create_app(config=None, mcp=None, llm=None):
         return {"model": config.model, "base_url": config.base_url, "studio_url": config.studio_url,
                 "provider": config.provider, "model_label": getattr(llm, "model_label", "") or config.model,
                 "context_tokens": getattr(llm, "context_tokens", 0), "thinking": config.wants_thinking(), "tools_mode": config.tools,
+                "vision_weak": agent.weak_eye(),
                 "mcp_connected": bool(mcp.task and not mcp.task.done()), "tools": len(agent.schemas()),
                 "mcp_error": mcp.error, **getattr(llm, 'capabilities', {"vision":None,"vision_status":"未確認"})}
 
@@ -151,6 +166,83 @@ def create_app(config=None, mcp=None, llm=None):
     async def new_chat():
         return {"id": store.new_chat(auto=config.auto_approve)}
 
+    def finished_item(chat, url):
+        item = next((i for i in media.finished(store.snapshot(chat)) if i["url"] == url), None)
+        if item is None:
+            raise HTTPException(404, "この会話の完成品が見つかりません。画面を更新してください。")
+        return item
+
+    @app.post("/api/chats/{chat}/again")
+    async def again(chat: str, body: OutputRef):
+        """完成品カードの「もう 1 枚 / もう 1 本」: 同じ設定で seed だけ変えて、LLM を通さずに生成を始める。"""
+        require_chat(chat)
+        if not mcp.task or mcp.task.done():
+            raise HTTPException(503, "MCPが未接続です。設定を確認して再起動してください。")
+        item = finished_item(chat, body.url)
+        if not item.get("again") or not item.get("_origin"):
+            raise HTTPException(409, "この完成品は同じ設定での作り直しに対応していません(MV・ショートはシーンのやり直しで直します)。")
+        name, args = item["_origin"]
+        args = {k: v for k, v in dict(args).items() if k not in ("seed", "wait", "timeout_s")}
+        args.update(seed=random.randint(1, 2**31 - 1), wait=False)
+        try:
+            job = await agent.run_from_ui(chat, name, args, "もう 1 枚" if item["again"] == "image" else "もう 1 本")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(502, str(exc)) from None
+        return {"job_id": job, "seed": args["seed"]}
+
+    @app.post("/api/chats/{chat}/attachments/from-output")
+    async def attach_output(chat: str, body: OutputRef):
+        """完成品カードの「参照に使う」: 完成した画像を、次の依頼の添付(参照画像)にする。Studio には登録済みなので取り込み直さない。"""
+        require_chat(chat)
+        item = finished_item(chat, body.url)
+        if not item.get("mime", "").startswith("image/") or not item.get("media_id"):
+            raise HTTPException(409, "参照に使えるのは、Studio に登録された画像だけです。")
+        path = media.resolve(item["url"].rsplit("/", 1)[-1])
+        data = {"attachment_id": uid(), "media_id": item["media_id"], "kind": "image", "name": item["name"],
+                "size": Path(path[0]).stat().st_size if path else 0,
+                "asset": {"url": item["url"], "mime": item["mime"], "name": item["name"]}}
+        store.execute("INSERT INTO attachments VALUES (?,?,?)", (data["attachment_id"], chat, json.dumps(data, ensure_ascii=False)))
+        return data
+
+    @app.get("/api/chats/{chat}/draft")
+    async def draft(chat: str):
+        """返事の下書き(stream で届いた分)。画面が処理中だけ短い間隔で読む。思考は文字数だけ。"""
+        require_chat(chat)
+        d = agent.drafts.get(chat)
+        return {"text": d["text"], "reasoning": d["reasoning"]} if d else {"text": "", "reasoning": 0}
+
+    @app.post("/api/chats/{chat}/rename")
+    async def rename(chat: str, body: RenameInput):
+        require_chat(chat)
+        title = " ".join(body.title.split())
+        if not title:
+            raise HTTPException(422, "名前が空です。")
+        store.rename_chat(chat, title)
+        return {"title": title}
+
+    @app.delete("/api/chats/{chat}")
+    async def delete_chat(chat: str):
+        """会話を削除する(元に戻せない)。処理中・承認待ち・監視中の生成がある会話は断る。Studio のギャラリーの素材は消さない。"""
+        require_chat(chat)
+        snapshot = store.snapshot(chat)
+        if snapshot["status"] != "idle" or agent.tasks.get(chat) or snapshot["approvals"]:
+            raise HTTPException(409, "この会話は処理中か承認待ちです。終わってから削除してください。")
+        if any(w["active"] for w in snapshot["watches"]):
+            raise HTTPException(409, "この会話で生成が進行中です。完了してから削除してください(Studio 側の生成は消えません)。")
+        store.delete_chat(chat)
+        return {"deleted": chat}
+
+    @app.post("/api/chats/{chat}/review")
+    async def set_review(chat: str, body: ReviewInput):
+        """自動確認: auto(標準)/ on(すべて)/ off(しない)。"""
+        require_chat(chat)
+        store.set_review_mode(chat, body.mode)
+        label = {"auto": "標準(MV・ショートは確認。単発は LLM の目が信じられるときだけ)", "on": "すべて確認", "off": "自動では確認しない"}[body.mode]
+        store.event(chat, "notice", {"text": f"自動確認を「{label}」にしました。"})
+        return {"review": body.mode}
+
     @app.post("/api/chats/{chat}/auto")
     async def set_auto(chat: str, body: AutoInput):
         """おまかせ(自動実行)の ON / OFF。OFF にした瞬間から承認カードに戻る(進行中の生成は続く)。"""
@@ -166,7 +258,11 @@ def create_app(config=None, mcp=None, llm=None):
         snapshot = store.snapshot(chat)
         for approval in snapshot['approvals']:
             approval['summary'] = tool_summary(approval['name'],approval['args'],snapshot['production'])
-        snapshot['finished'] = media.finished(snapshot)
+            running = agent.running_project(chat, approval['name'])
+            if running and isinstance(approval['summary'], dict):
+                approval['summary']['text'] = (f'⚠ この会話で制作 {running} がまだ進行中です。承認すると、もう 1 本作ります(GPU を 10〜20 分使います)。\n'
+                                               + str(approval['summary'].get('text') or ''))
+        snapshot['finished'] = [{k: v for k, v in item.items() if k != '_origin'} for item in media.finished(snapshot)]
         return snapshot
 
     @app.post("/api/chats/{chat}/messages", status_code=202)
@@ -183,6 +279,8 @@ def create_app(config=None, mcp=None, llm=None):
                 if not row:
                     raise HTTPException(422, "この会話の添付ファイルが見つかりません。")
                 attachments.append(json.loads(row[0]))
+            if body.lang:
+                store.set_lang(chat, body.lang)
             agent.submit(chat, body.text.strip(), attachments)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None

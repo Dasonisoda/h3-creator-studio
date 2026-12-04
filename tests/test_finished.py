@@ -60,3 +60,36 @@ def test_finished_output_carries_the_prompt_it_came_from(config):
     items=media.finished(snapshot)
     assert [(i['name'],i['prompt']) for i in items]==[('two.png','a deep valley'),('one.png','a cherry blossom tree')]
     store.db.close()
+
+
+async def test_again_and_attach_from_a_finished_image(config):
+    """完成品カードの「もう 1 枚」(同じ設定・新しい seed・LLM なし)と「参照に使う」(添付にする)。"""
+    import httpx
+    from test_agent import MockMCP, MockLLM
+    from yuzu_agent.server import create_app
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        store, media = app.state.store, Media(config, app.state.store)
+        media.outputs.mkdir(parents=True)
+        image = media.outputs / 'apple.png'; image.write_bytes(b'png')
+        chat = store.new_chat()
+        store.event(chat, 'tool_start', {'name': 'generate_image', 'args': {'prompt': 'a red apple', 'width': 1024, 'wait': False, 'seed': 7}})
+        store.event(chat, 'tool_result', {'name': 'generate_image', 'text': json.dumps(
+            {'job_id': 'job-0', 'status': 'completed', 'outputs': [{'id': 'm-apple', 'file': str(image)}]})})
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
+            h = {"X-Yuzu-Request": "1"}
+            snap = (await c.get(f"/api/chats/{chat}", headers=h)).json()
+            item = snap['finished'][0]
+            assert item['again'] == 'image' and '_origin' not in item and item['prompt'] == 'a red apple'
+            r = await c.post(f"/api/chats/{chat}/again", headers=h, json={"url": item['url']})
+            assert r.status_code == 200, r.text
+            name, args = mcp.calls[-1]
+            assert name == 'generate_image' and args['prompt'] == 'a red apple' and args['width'] == 1024
+            assert args['wait'] is False and args['seed'] != 7 and args['seed'] == r.json()['seed']
+            events = store.snapshot(chat)['events']
+            assert any(e['kind'] == 'notice' and e['text'].startswith('画面から実行(もう 1 枚)') for e in events)
+            assert any(m.get('_internal') and '[画面の操作]' in m['content'] for m in store.messages(chat))
+            r = await c.post(f"/api/chats/{chat}/attachments/from-output", headers=h, json={"url": item['url']})
+            assert r.status_code == 200 and r.json()['media_id'] == 'm-apple' and r.json()['kind'] == 'image'
+            assert (await c.post(f"/api/chats/{chat}/again", headers=h, json={"url": "/media/nope"})).status_code == 404

@@ -55,7 +55,7 @@ async def report(production,chat,args):
         pending=[i for i in pending if i>=start+3]
     return {'project_id':pid,'kind':kind,'project_state':project.get('state'),
         'scene_checks':scene_rows,'continuity_checks':pair_rows,'story_checks':stories,
-        'attention':{'scenes':[x for x in scene_rows if x['verdict']!='pass'],
+        'attention':{'scenes':[x for x in scene_rows if x['verdict']!='pass' or x['details'].get('weak')],
                      'boundaries':[x for x in pair_rows if x['verdict']!='pass'],
                      'requirements':[x for x in stories if x['verdict']!='confirmed']},
         'requirements_not_registered':not stories,

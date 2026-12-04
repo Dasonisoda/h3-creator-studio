@@ -25,6 +25,8 @@ class Config:
     tools: str = "full"           # "full" = 全ツール(43)。"core" = 制作に要る 18 個だけ(小さい LLM 向け。実測の目安は 10〜15 個、並列は 3 つまで)
     context_tokens: int = 0       # LLM の文脈長(トークン)。0 = 大きい(履歴は 65000 文字まで)。provider = "studio" では studio が返す値を使う
     thinking: str = "auto"        # "auto" = provider "studio" なら要求ごとに思考を ON(chat_template_kwargs.enable_thinking)、"openai" なら触らない。"on" / "off" で固定
+    stream: bool = True           # 返事を流れて出す(stream)。対応しない接続先は自動で stream なしに戻る。false で常に stream なし
+    vision_trust: str = "auto"    # LLM の画像の判定をどこまで信じるか。"auto" = studio の同梱 LLM が E4B なら参考扱い(low)、それ以外は high。"low" / "high" で固定
     auto_approve: bool = False    # 新しい会話の「おまかせ(自動実行)」の既定。ON でも削除・中止は聞き、生成の開始は 1 時間 6 回まで(agent.py の AUTO_LIMIT_PER_HOUR)
 
     @classmethod
@@ -48,6 +50,8 @@ class Config:
                    "core" if str(llm.get("tools", "full")).strip().lower() == "core" else "full",
                    max(0, int(llm.get("context_tokens", 0) or 0)),
                    str(llm.get("thinking", "auto")).strip().lower() if str(llm.get("thinking", "auto")).strip().lower() in ("auto", "on", "off") else "auto",
+                   bool(llm.get("stream", True)),
+                   str(llm.get("vision_trust", "auto")).strip().lower() if str(llm.get("vision_trust", "auto")).strip().lower() in ("auto", "low", "high") else "auto",
                    bool(app.get("auto_approve", False)))
 
     def wants_thinking(self):

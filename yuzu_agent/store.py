@@ -45,6 +45,15 @@ class Store:
         except sqlite3.OperationalError:
             pass                                                   # 既に列がある
         self.db.execute("CREATE TABLE IF NOT EXISTS auto_runs(chat TEXT,name TEXT,at REAL)")
+        try:
+            self.db.execute("ALTER TABLE chats ADD COLUMN lang TEXT NOT NULL DEFAULT 'ja'")     # 返事の言語(画面の言語)
+        except sqlite3.OperationalError:
+            pass
+        # 自動確認: auto = MV・ショートは確認、単発は LLM の目が信じられるときだけ / on = すべて / off = 自動では確認しない
+        try:
+            self.db.execute("ALTER TABLE chats ADD COLUMN review TEXT NOT NULL DEFAULT 'auto'")
+        except sqlite3.OperationalError:
+            pass
         self.db.commit()
         self.recover()
 
@@ -74,6 +83,33 @@ class Store:
     def set_auto(self, chat, enabled):
         """おまかせ(自動実行)の ON / OFF。画面の操作だけが呼ぶ(モデルのツールからは変えられない)。"""
         self.execute("UPDATE chats SET auto=? WHERE id=?", (1 if enabled else 0, chat))
+
+    CHAT_TABLES = ("messages", "events", "approvals", "attachments", "reviews", "productions", "comparisons", "continuity_checks",
+                   "story_checks", "local_exports", "budgets", "scene_checks", "watches", "auto_runs")
+
+    def rename_chat(self, chat, title):
+        self.execute("UPDATE chats SET title=? WHERE id=?", (title, chat))
+
+    def delete_chat(self, chat):
+        """会話を消す(履歴・制作メモ・判定・添付の記録・監視)。画像などの実体(Studio のギャラリー、assets の登録)は残す。"""
+        for table in self.CHAT_TABLES:
+            self.db.execute(f"DELETE FROM {table} WHERE chat=?", (chat,))
+        self.db.execute("DELETE FROM chats WHERE id=?", (chat,))
+        self.db.commit()
+
+    def set_lang(self, chat, lang):
+        self.execute("UPDATE chats SET lang=? WHERE id=?", ("en" if lang == "en" else "ja", chat))
+
+    def lang(self, chat):
+        row = self.db.execute("SELECT lang FROM chats WHERE id=?", (chat,)).fetchone()
+        return "en" if row and row["lang"] == "en" else "ja"
+
+    def set_review_mode(self, chat, mode):
+        self.execute("UPDATE chats SET review=? WHERE id=?", (mode if mode in ("auto", "on", "off") else "auto", chat))
+
+    def review_mode(self, chat):
+        row = self.db.execute("SELECT review FROM chats WHERE id=?", (chat,)).fetchone()
+        return row["review"] if row and row["review"] in ("auto", "on", "off") else "auto"
 
     def auto_enabled(self, chat):
         row = self.db.execute("SELECT auto FROM chats WHERE id=?", (chat,)).fetchone()

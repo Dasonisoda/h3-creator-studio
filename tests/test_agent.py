@@ -56,7 +56,7 @@ class MockLLM:
         self.answers = list(answers)
         self.requests = []
 
-    async def complete(self, messages, tools, tool_choice="auto"):
+    async def complete(self, messages, tools, tool_choice="auto", on_delta=None):
         self.requests.append(messages)
         return self.answers.pop(0) if self.answers else {"role": "assistant", "content": "確認しました。"}
 
@@ -464,3 +464,101 @@ async def test_static_scripts_are_served_as_javascript(config, monkeypatch):
             assert (await c.get("/static/style.css")).headers["content-type"].startswith("text/css")
             assert (await c.get("/", headers={"X-Yuzu-Request": "1"})).headers["content-type"].startswith("text/html")
     app.state.store.db.close()
+
+
+def test_weak_eye_follows_the_studio_model_and_the_setting(config):
+    """E4B の画像の判定は参考扱い(weak)。12B・26B A4B・自分の LLM は信じる。[llm] vision_trust で固定できる。"""
+    import dataclasses
+    agent, store, mcp, llm, chat = setup(config)
+    assert not agent.weak_eye()                                         # provider = openai(自分の LLM)
+    agent.config = dataclasses.replace(config, provider="studio")
+    llm.model_key = "e4b"
+    assert agent.weak_eye()
+    llm.model_key = "12b"
+    assert not agent.weak_eye()
+    agent.config = dataclasses.replace(config, provider="studio", vision_trust="low")
+    assert agent.weak_eye()
+    agent.config = dataclasses.replace(config, provider="studio", vision_trust="high")
+    llm.model_key = "e4b"
+    assert not agent.weak_eye()
+    store.db.close()
+
+
+def test_weak_verdicts_never_regenerate_automatically(config):
+    """小さい LLM の「要修正」では、許可された回数(budgets)でも、おまかせの自動確認の中でも、自動で作り直さない。"""
+    import dataclasses
+    agent, store, mcp, llm, chat = setup(config)
+    agent.config = dataclasses.replace(config, provider="studio"); llm.model_key = "e4b"
+    store.execute("INSERT INTO scene_checks(chat,project,kind,idx,evidence,verdict,data) VALUES (?,?,?,?,?,?,?)",
+                  (chat, "p1", "mv", 4, 1, "revise", json.dumps({"weak": True})))
+    agent.budgets.grant(chat, "p1", "mv", 2, 0)
+    assert not agent.budgets.consume(chat, "retry_scene", {"project_id": "p1", "kind": "mv", "index": 4})
+    store.execute("UPDATE scene_checks SET data=? WHERE chat=?", (json.dumps({}), chat))
+    assert agent.budgets.consume(chat, "retry_scene", {"project_id": "p1", "kind": "mv", "index": 4})     # 信じられる判定なら今までどおり
+    store.set_auto(chat, True)
+    args = {"project_id": "p1", "kind": "mv", "index": 4, "direction": "wide shot"}
+    agent.reviewing.add(chat)
+    assert not agent.auto_approved(chat, "retry_scene", args)                                           # 自動確認の中は承認カード
+    agent.reviewing.discard(chat)
+    assert agent.auto_approved(chat, "retry_scene", args)                                               # ユーザーの依頼なら、おまかせで実行
+    store.db.close()
+
+
+async def test_second_production_while_one_is_running_always_asks(config):
+    """同じ会話で MV がまだ進行中なら、create_music_video はおまかせでも承認カードで確かめる(二重発注の歯止め)。"""
+    agent, store, mcp, llm, chat = setup(config, call("create_music_video", {"song_id": "s1", "image_id": "i1"}))
+    mcp.tools["create_music_video"] = tool("create_music_video", {"song_id": {"type": "string"}, "image_id": {"type": "string"}}, ["song_id", "image_id"])
+    store.execute("INSERT INTO watches VALUES (?,?,?,?,?,?)", (chat, "project", "mv-running", "mv", json.dumps({"project_id": "mv-running", "state": "rendering"}), 1))
+    store.set_auto(chat, True)
+    agent.submit(chat, "create_music_video を呼んで")
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a["name"] == "create_music_video"
+    assert any(e["kind"] == "notice" and "mv-running" in e["text"] for e in store.snapshot(chat)["events"])
+    agent.decide(chat, a["id"], False)
+    await task
+    assert mcp.calls == []
+    store.execute("UPDATE watches SET active=0 WHERE chat=?", (chat,))
+    assert agent.running_project(chat, "create_music_video") is None and agent.running_project(chat, "generate_image") is None
+    store.db.close()
+
+
+async def test_api_review_mode(config):
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
+            h = {"X-Yuzu-Request": "1"}
+            chat = (await c.post("/api/chats", headers=h)).json()["id"]
+            assert (await c.get(f"/api/chats/{chat}", headers=h)).json()["review"] == "auto"
+            assert (await c.post(f"/api/chats/{chat}/review", headers=h, json={"mode": "off"})).json() == {"review": "off"}
+            assert (await c.get(f"/api/chats/{chat}", headers=h)).json()["review"] == "off"
+            assert (await c.post(f"/api/chats/{chat}/review", headers=h, json={"mode": "nope"})).status_code == 422
+
+
+async def test_api_rename_and_delete_chat(config):
+    """会話の名前変更と削除。削除は処理中・承認待ち・監視中なら断る。消すのは会話の記録だけ(素材の登録 assets は残す)。"""
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        store = app.state.store
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
+            h = {"X-Yuzu-Request": "1"}
+            chat = (await c.post("/api/chats", headers=h)).json()["id"]
+            assert (await c.post(f"/api/chats/{chat}/rename", headers=h, json={"title": "  林檎の  試作 "})).json() == {"title": "林檎の 試作"}
+            assert (await c.post(f"/api/chats/{chat}/rename", headers=h, json={"title": ""})).status_code == 422
+            store.event(chat, "user", {"text": "hello"}); store.message(chat, {"role": "user", "content": "hello"})
+            store.save_production(chat, {"stage": "planning"})
+            store.execute("INSERT INTO assets VALUES (?,?,?)", ("a1", "/x.png", "image/png"))
+            store.execute("INSERT INTO watches VALUES (?,?,?,?,?,?)", (chat, "job", "j1", "", "{}", 1))
+            assert (await c.delete(f"/api/chats/{chat}", headers=h)).status_code == 409        # 生成が進行中
+            store.execute("UPDATE watches SET active=0 WHERE chat=?", (chat,))
+            store.status(chat, "thinking")
+            assert (await c.delete(f"/api/chats/{chat}", headers=h)).status_code == 409        # 処理中
+            store.status(chat, "idle")
+            assert (await c.delete(f"/api/chats/{chat}", headers=h)).json() == {"deleted": chat}
+            assert (await c.get(f"/api/chats/{chat}", headers=h)).status_code == 404
+            for table in store.CHAT_TABLES:
+                assert store.db.execute(f"SELECT count(*) FROM {table} WHERE chat=?", (chat,)).fetchone()[0] == 0, table
+            assert store.db.execute("SELECT count(*) FROM assets").fetchone()[0] == 1
+            assert (await c.delete(f"/api/chats/{chat}")).status_code == 403                    # 画面の操作だけ
