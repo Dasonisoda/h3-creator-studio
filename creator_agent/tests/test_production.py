@@ -147,3 +147,33 @@ def test_analysis_results_are_bound_to_material_ids(config):
     assert memo['analyses']['song:song-one']=='明るい曲'
     assert memo['analyses']['song:song-two']=='静かな曲'
     store.db.close()
+
+
+async def test_music_video_concept_and_character_fall_back_to_the_memo(config):
+    """LLM が concept / character を空で呼んでも、制作メモの要約から埋める(2026-12-05: 「クリスマス」の依頼が「青い水の中」の MV になった)。"""
+    from test_agent import tool
+    agent,store,mcp,llm,chat = setup(config,call('create_music_video',{'song_id':'s1','image_id':'i1','concept':''}))
+    mcp.tools['create_music_video'] = tool('create_music_video',{'song_id':{'type':'string'},'image_id':{'type':'string'},'concept':{'type':'string'},'character':{'type':'string'}},['song_id','image_id'])
+    memo = store.production(chat); memo['concept'] = '雪が降る夜の街、クリスマス'; memo['character'] = '赤いコートの少女'; store.save_production(chat, memo)
+    store.set_auto(chat, True)
+    agent.submit(chat,'この曲と画像でクリスマスの MV を')
+    await agent.tasks[chat]
+    name, args = mcp.calls[0]
+    assert name == 'create_music_video' and args['concept'] == '雪が降る夜の街、クリスマス' and args['character'] == '赤いコートの少女'
+    store.db.close()
+
+
+async def test_pending_revisions_are_carried_after_the_first_retry_starts(config):
+    """シーン 1 と 2 を要修正にして retry_scene を 1 件しか出さなかったとき、2 は「要修正のまま直していない」として残り、定型文と確認の続きで拾う。"""
+    agent,store,*_,chat = setup(config)
+    for i in (1,2):
+        store.scene_evidence(chat,'mv-1','mv',i,True)
+        await agent.production.call(chat,'record_scene_check',{'project_id':'mv-1','index':i,'verdict':'revise','issues':['水中になっている']})
+    store.scene_evidence(chat,'mv-1','mv',3,True)
+    await agent.production.call(chat,'record_scene_check',{'project_id':'mv-1','index':3,'verdict':'pass','issues':[]})
+    assert agent.pending_revisions(chat,'mv-1','mv') == [1,2]
+    store.invalidate_scene(chat,'mv-1','mv',1)                       # シーン 1 のやり直しが始まった
+    assert agent.pending_revisions(chat,'mv-1','mv') == [2]
+    text = agent.started_message(chat,[('retry_scene',{'project_id':'mv-1','index':1,'direction':'snow'},'mv-1')])
+    assert 'シーン [2] も要修正のまま' in text
+    store.db.close()

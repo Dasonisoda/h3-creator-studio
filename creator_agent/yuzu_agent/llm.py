@@ -57,15 +57,20 @@ class LLM:
             return
         self.ensuring_since = time.time()
         try:
-            async with httpx.AsyncClient(base_url=self.config.studio_url, trust_env=False, timeout=600) as client:
-                r = await client.post("/api/llm/ensure")
+            for attempt in range(4):
+                async with httpx.AsyncClient(base_url=self.config.studio_url, trust_env=False, timeout=600) as client:
+                    r = await client.post("/api/llm/ensure")
+                if r.status_code >= 300:
+                    raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
+                js = r.json()
+                if js.get("model") or attempt == 3:
+                    break
+                # Studio が LLM を入れ替えている瞬間(GPU の仕事の前に止めている最中)は model が空で返る(2026-12-05 の実例)。少し待って聞き直す
+                await asyncio.sleep(3)
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Studioに接続できません ({type(exc).__name__})。Studioを起動してください。") from None
         finally:
             self.ensuring_since = None
-        if r.status_code >= 300:
-            raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
-        js = r.json()
         self._studio = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or ""),
                         "context_tokens": max(0, int(js.get("context_tokens") or 0)), "label": str(js.get("label") or ""),
                         "key": str(js.get("key") or "")}

@@ -534,6 +534,8 @@ class Llm:
         """llama-server を使える状態にして、base URL を返す。起動に失敗したら LlmError。
         projector: 画像・音声を読むために呼ぶ。投影ファイル無しで起動した自分の子プロセスは、他に使っている chat が無ければ、投影ファイルつきで起動し直す。"""
         await self.wait_for_gpu_work()      # 待っている間は使用中に数えない(RAM の少ない PC で、runner が待機中の子を止められる)
+        while self._releasing:              # GPU 版を止めている最中は、止まるまで待つ(2026-12-05: 止まりかけの子を「生きている」と見て base_url を返し、
+            await asyncio.sleep(self.poll_s)   # /api/llm/ensure の model が空になってエージェントの確認が失敗した)
         async with self._start_lock:
             if self._proc is not None and not procman.is_alive(self._proc):
                 self._proc = None

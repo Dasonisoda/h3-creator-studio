@@ -156,3 +156,25 @@ async def test_stream_falls_back_when_the_server_refuses_it(tmp_path):
     assert (await llm.complete([], [], on_delta=lambda k, t: None))["content"] == "ok"
     assert (await llm.complete([], [], on_delta=lambda k, t: None))["content"] == "ok"
     assert sent == [True, False, False]
+
+
+async def test_resolve_studio_retries_when_the_model_is_empty(tmp_path, monkeypatch):
+    """Studio が LLM を入れ替えている瞬間は /api/llm/ensure の model が空で返る。少し待って聞き直す(2026-12-05 の実例)。"""
+    import asyncio
+    import httpx
+    from yuzu_agent import llm as llm_mod
+    from yuzu_agent.config import Config
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[llm]\nprovider = "studio"\n[studio]\nroot = "' + str(tmp_path) + '"\nurl = "http://127.0.0.1:8700"\n', encoding="utf-8")
+    llm = llm_mod.LLM(Config.load(cfg))
+    answers = [{"base_url": "http://127.0.0.1:8701/v1", "model": ""}, {"base_url": "http://127.0.0.1:8701/v1", "model": "gemma", "context_tokens": 32768}]
+    calls = []
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json=answers[min(len(calls) - 1, 1)])
+    real = httpx.AsyncClient
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), base_url=kw.get("base_url", "")))
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(llm_mod.asyncio, "sleep", lambda s: real_sleep(0))
+    await llm.resolve_studio()
+    assert calls == ["/api/llm/ensure", "/api/llm/ensure"] and llm.model == "gemma"

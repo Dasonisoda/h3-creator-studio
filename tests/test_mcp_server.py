@@ -160,14 +160,11 @@ class McpServerTest(unittest.TestCase):
             self.assertEqual(last(), expect, image)
         asyncio.run(ms.generate_video("<Picture 1> walks", mode="ref2va", reference_ids=["a1", "wide"], wait=False))
         self.assertEqual(last(), "1024x576")                                   # 参照でも画像の縦横比に合わせる
-        out = asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", resolution="1920x1088", wait=False))
-        self.assertEqual(last(), "1344x768")                                   # 大きすぎる指定は同じ画角で縮め、知らせる
-        self.assertIn("reduced to 1344x768", out[0])
+        asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", resolution="1920x1088", wait=False))
+        self.assertEqual(last(), "1920x1088")                                  # 指定はそのまま(ユーザーの意思)
         gpu["gpu"]["total_mib"] = 12000
         asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", wait=False))
         self.assertEqual(last(), "768x448")                                    # 小さい GPU は fast
-        asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="wide", resolution="1344x768", wait=False))
-        self.assertEqual(last(), "1024x576")
         asyncio.run(ms.generate_video("walk", mode="fl2va", first_image_id="missing", wait=False))
         self.assertIsNone(last())
 

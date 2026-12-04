@@ -83,9 +83,12 @@ def mentions_tool(text, schemas):
     """本文がツール名を挙げているか、または「生成を開始します」のように操作を宣言しているか
     (ツールを呼ばずに本文に書くだけで終わる小さいモデルの検出。2026-12-03: E4B は「桜の木を描いて」に「生成を開始します。」とだけ返して 3 回とも呼ばなかった)。"""
     names = [t["function"]["name"] for t in schemas]
-    if any(re.search(r"(?<![a-z_])" + re.escape(n) + r"(?![a-z_])", text) for n in names):
+    # ユーザーへの問いかけ(「生成を開始しますか？」「進めてよろしいでしょうか」)は宣言ではない。26B はよく確認してから動くので、
+    # 問いの文を言い直しで無理に実行させない(2026-12-05)。問いの文(か / ？ / ? で終わる文)を除いてから見る
+    statements = "".join(s for s in re.split(r"(?<=[。\n！!？?])", text) if not re.search(r"(か|\?|？)\s*$", s.strip()))
+    if any(re.search(r"(?<![a-z_])" + re.escape(n) + r"(?![a-z_])", statements) for n in names):
         return True
-    return bool(NARRATED_ACTION.search(text))
+    return bool(NARRATED_ACTION.search(statements))
 
 
 # 非同期で始まる生成(受け付けたらターンを終える)。値は (日本語の名前, 英語の名前)
@@ -300,6 +303,11 @@ class Agent:
                 lines.append(("Prompt: " if en else "指示: ") + (prompt[:160] + "…" if len(prompt) > 160 else prompt))
         project = any(name in ("create_music_video", "create_short_video", "retry_scene", "generate_trial", "recover_project") for name, _, _ in started)
         review = mode == "on" or (mode == "auto" and (project or not self.weak_eye()))
+        started_idx = {int(args["index"]) for name, args, _ in started if name == "retry_scene" and str(args.get("index", "")).isdigit()}
+        pending = [i for i in self.pending_revisions(chat) if i not in started_idx] if started_idx else []
+        if pending:
+            lines.append((f"Scenes {pending} are still marked for revision; they will be proposed one by one after this redo finishes." if en
+                          else f"シーン {pending} も要修正のままです。このやり直しが終わって確認したら、続けて提案します。"))
         if en:
             lines.append("The page watches the progress; the result appears under Finished outputs and you get a notice when it is done."
                          + (" It will be reviewed automatically when finished." if review else "")
@@ -513,6 +521,13 @@ class Agent:
                         invalid_streak = 0
                         if name in ("generate_image", "generate_video") and needs_english(args.get("prompt")):
                             args["prompt"] = await self.english_prompt(chat, name, args["prompt"])     # 承認カードには直した後の prompt が出る
+                        if name == "create_music_video":
+                            # 世界観・人物を空で渡すと Studio は曲の説明(theme / caption)だけで演出を書き、依頼とずれる(2026-12-05: 「クリスマス」の
+                            # 依頼が「青い水の中」の MV になった)。LLM が書かなければ制作メモの要約から埋める
+                            memo = self.store.production(chat)
+                            for key in ("concept", "character"):
+                                if not str(args.get(key) or "").strip() and str(memo.get(key) or "").strip():
+                                    args[key] = str(memo[key])[:1000]
                         if name in ('record_scene_check','record_continuity_check','record_story_check') and not vision:
                             raise ValueError('画像認識が利用できないため、見たことに基づくシーン判定は保存できません。')
                         if name not in READ_ONLY | LOCAL_READ:
@@ -594,10 +609,12 @@ class Agent:
                 if preview_assets:
                     self.visual_message(chat, 'ツール結果の画像・動画フレームです。元の依頼と照合して確認してください。動画全体や音声を直接見聞きしたと主張しないでください。', preview_assets,scene_targets)
             unfinished=[s for s in self.store.snapshot(chat)['scene_checks'] if s['verdict']=='unchecked']
+            pending=self.pending_revisions(chat)
             memo=self.store.production(chat)
-            if unfinished:
+            if unfinished or pending:
                 memo['stage']='review'
-                memo['next_action']='保存済みの判定を維持し、未確認シーン '+', '.join(str(s['idx']) for s in unfinished)+' の確認を続ける'
+                memo['next_action']=(('保存済みの判定を維持し、未確認シーン '+', '.join(str(s['idx']) for s in unfinished)+' の確認を続ける' if unfinished else '')
+                    + ('。' if unfinished and pending else '') + (f'要修正のまま直していないシーン {pending} のやり直しを retry_scene で提案する' if pending else ''))
                 self.store.save_production(chat,memo)
             self.store.event(chat, "notice", {"text": "1ターンの操作上限に達しました。保存済みの判定は保持しています。制作メモの「品質確認を続ける」から未確認分だけ再開できます。"})
             return 'limited'
@@ -760,6 +777,16 @@ class Agent:
                 self.store.event(row["chat"], "error", {"text": f'進捗の自動取得を停止しました ({row["id"]})。会話で状態を再確認すると監視を再開します。'})
         self.start_reviews()
 
+    def pending_revisions(self, chat, project=None, kind=None):
+        """「要修正」と記録したまま、やり直し(retry_scene)がまだ始まっていないシーン番号。やり直しが始まると invalidate_scene で unchecked に戻るので、
+        verdict が revise のままのものがそれ(2026-12-05: E4B はシーン 1 と 2 を要修正にしても retry_scene を 1 件しか出さず、
+        1 件目で ターンが終わるので 2 件目が置き去りになった。確認の続きは「未確認」だけを見ていて、これを拾えなかった)。"""
+        sql = "SELECT idx FROM scene_checks WHERE chat=? AND verdict='revise'"
+        params = [chat]
+        if project:
+            sql += " AND project=? AND kind=?"; params += [project, kind or 'mv']
+        return sorted({r['idx'] for r in self.store.db.execute(sql + " ORDER BY idx", params)})
+
     def visual_message(self, chat, text, assets, targets=None):
         self.store.message(chat, {'role':'user', 'content':text, '_internal':True, '_image_assets':assets, '_scene_targets':targets or []})
 
@@ -835,6 +862,11 @@ class Agent:
                 self.latest_images_only.add(chat)
             if data.get('recovery'):
                 instruction='ユーザーが回数を指定して許可した復旧です。次の制作の失敗状態をget_projectで確認し、recover_projectで失敗シーン1つだけ復旧してください。成功したシーンは保持し、処理中や結果不明なら再実行しないでください。\n'+json.dumps(data,ensure_ascii=False)
+            if data['type'] == 'project' and not data.get('recovery'):
+                pending = self.pending_revisions(chat, data['id'], data['kind'])
+                if pending:
+                    instruction += (f'\nシーン {pending} は前回「要修正」と記録したまま、やり直しがまだ始まっていません。'
+                                    '未確認シーンの確認が済んだら(または無ければ)、これらを retry_scene で 1 シーンずつ提案してください。')
             weak = self.weak_eye() and not data.get('recovery')
             if weak:
                 instruction += ('\nこの LLM の画像の判定は参考扱いです(小さいモデルで、見誤ることがあります)。合格と断定せず、見えた問題点を具体的に書いてください。'
@@ -856,7 +888,9 @@ class Agent:
                     self.visual_message(chat,'判定が保存されていません。本文に書いた判定を、record_scene_checkで1〜2シーンずつ保存してください（未確認: '+str(remaining)+'）。MVなら先にcompare_characterで参照画像と比較してください。',[])
                     continue
                 self.store.status(chat,'thinking')
-                self.visual_message(chat,'保存済みの判定を維持し、未確認シーン '+str(remaining)+' だけの検査と記録を続けてください。',[])
+                pending = self.pending_revisions(chat, data['id'], data['kind'])
+                self.visual_message(chat,'保存済みの判定を維持し、未確認シーン '+str(remaining)+' だけの検査と記録を続けてください。'
+                    + (f' 要修正のまま直していないシーン {pending} は、その後 retry_scene で 1 シーンずつ提案してください。' if pending else ''),[])
             state='done' if outcome=='completed' and not remaining else 'partial' if outcome in ('completed','limited') else 'interrupted' if outcome=='cancelled' else 'rejected' if outcome=='rejected' else 'failed'
             self.store.execute("UPDATE reviews SET state=? WHERE id=?",(state,id_))
             if weak and state in ('done','partial'):

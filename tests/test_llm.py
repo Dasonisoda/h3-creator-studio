@@ -315,6 +315,17 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(llm.chat("sys", "user"), 2), "こんにちは")     # 待たずに使う。思考ブロックは取り除く
         self.assertEqual((llm.starts, llm._users), (0, 0))
 
+    async def test_ensure_waits_while_a_release_is_in_progress(self):
+        """GPU 版を止めている最中(_releasing)は、止まりかけの子を返さず、止まるまで待つ(2026-12-05: /api/llm/ensure の model が空になった)。"""
+        llm = self.make()            # 外部の llama-server が応答している(起動しない)
+        llm._releasing = True
+        async def clear():
+            await asyncio.sleep(0.03)
+            llm._releasing = False
+        asyncio.ensure_future(clear())
+        self.assertEqual(await asyncio.wait_for(llm.ensure_running(), 2), llm.base_url)
+        self.assertFalse(llm._releasing)
+
     async def test_release_stops_cuda_child_and_keeps_cpu_child(self):
         llm = self.make()
         with mock.patch.object(llm_mod.procman, "stop") as stop, mock.patch.object(llm_mod.procman, "is_alive", return_value=True):

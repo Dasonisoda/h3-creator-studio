@@ -463,8 +463,9 @@ async def _gpu_total_mib() -> Optional[int]:
 
 
 def video_quality_for(total_mib: Optional[int]) -> tuple[str, str]:
-    """(指定が無いときの品質, 指定があっても超えない品質)。VRAM 24GB 以上なら standard / high、それ未満は fast / standard。
-    2026-12-05: LLM が参照画像の寸法(1920x1088)をそのまま渡し、48GB の GPU でも 5 秒に 414 秒かかった。8-12GB では実用にならない。"""
+    """(指定が無いときの品質, 目安の上限)。VRAM 24GB 以上なら standard / high、それ未満は fast / standard。
+    2026-12-05: LLM が参照画像の寸法(1920x1088)をそのまま渡し、48GB の GPU でも 5 秒に 414 秒かかった。指定は縮めない(ユーザーの意思)ので、
+    道具の説明で「普段は渡さない」と伝える。"""
     if total_mib and total_mib >= 24000:
         return "standard", "high"
     return "fast", "standard"
@@ -479,20 +480,12 @@ async def _image_record(image_id: str) -> Optional[dict]:
 
 
 async def pick_video_resolution(resolution: Optional[str], image_ids: list) -> tuple[Optional[str], str]:
-    """動画 1 本の寸法を決める。指定が無ければ、画像(最初のコマ・参照)の縦横比と GPU の VRAM から。指定があっても VRAM の上限を超えたら
-    同じ画角で縮める。戻り値は (寸法, 知らせ)。寸法が None なら指定しない(エンジンの既定)。"""
-    total = await _gpu_total_mib()
-    default_q, max_q = video_quality_for(total)
+    """動画 1 本の寸法を決める。指定が無ければ、画像(最初のコマ・参照)の縦横比と GPU の VRAM から。指定があればそのまま。
+    戻り値は (寸法, 知らせ)。寸法が None なら指定しない(エンジンの既定)。"""
     if resolution:
-        try:
-            w, h = (int(x) for x in str(resolution).lower().split("x"))
-        except ValueError:
-            return resolution, ""
-        aspect = nearest_aspect(w, h)
-        cap = VIDEO_SIZES[aspect][max_q]
-        if w * h > cap[0] * cap[1]:
-            return f"{cap[0]}x{cap[1]}", f"resolution {w}x{h} was reduced to {cap[0]}x{cap[1]} (the largest size this GPU handles in reasonable time)"
-        return resolution, ""
+        return resolution, ""          # 指定があればそのまま(2026-12-05: ユーザーの指定なら縮めない、と決めた)
+    total = await _gpu_total_mib()
+    default_q, _ = video_quality_for(total)
     for image_id in image_ids:
         rec = await _image_record(image_id) if image_id else None
         if rec and rec.get("width") and rec.get("height"):
@@ -510,8 +503,9 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
     "ref2va" from references (reference_ids: gallery images, videos and audio, up to 9 / 3 / 3; in the prompt write
     <Picture 1>, <Video 1>, <Audio 1> ... numbered per kind in the order given). vocal_lock (ref2va with audio) keeps that
     audio as the clip's sound and syncs the mouth; seconds=0 then follows the audio's length. resolution: normally omit it; the
-    studio picks a size from the first/reference image's aspect and this GPU's VRAM (for example 1024x576 or 768x448), and a
-    requested size larger than the GPU handles in reasonable time is reduced. Give one only when the user asks for a shape. For a better prompt, run enhance_prompt tab="video"
+    studio picks a size from the first/reference image's aspect and this GPU's VRAM (for example 1024x576 or 768x448). Give one
+    only when the user asks for a size or shape (never copy the reference image's pixel size: 1920x1088 takes about 7 minutes
+    for 5 seconds even on a 48GB GPU). For a better prompt, run enhance_prompt tab="video"
     first. With wait=true it returns the job (JSON) and 4 frames of the clip to look at. Slow on small GPUs."""
     mode = str(mode or "").strip().lower()
     if mode not in VIDEO_MODES:
