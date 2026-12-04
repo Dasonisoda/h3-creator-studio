@@ -79,8 +79,7 @@ const EN = {
   '生成・結合が完了した原本です。品質検査の結果とは別に表示しています。': 'Original files of finished generations, shown separately from the quality review.',
   '完成動画': 'Finished video', '生成動画': 'Generated video', '生成音楽': 'Generated music', '生成画像': 'Generated image', '最新 · ': 'Latest · ',
   '原本を開く': 'Open original', 'ダウンロード': 'Download', 'もう 1 本': 'One more', 'もう 1 枚': 'One more', '参照に使う': 'Use as reference',
-  '同じ指示・同じ設定で、seed だけ変えて作ります(エージェントの LLM は使いません)': 'Makes another with the same prompt and settings, only a new seed (does not use the agent\'s LLM).',
-  'この画像を添付して、次の依頼(「この人物で MV を作って」など)に使います': 'Attaches this image to your next request (e.g. "make a music video with this person").',
+  '入力欄に言葉を入れます(送るのはあなた、作るのはエージェント)': 'Puts the words into the input box (you send; the agent makes it).',
   // 制作メモ
   '企画': 'Planning', '試作': 'Trial', '本制作': 'Production', '確認': 'Review', '部分修正': 'Partial fix', '完成': 'Finished',
   '本制作から': 'straight to production', '短い試作から': 'short trial first', '目的': 'Purpose', '世界観': 'World', '人物': 'Character', '次の作業': 'Next step',
@@ -98,7 +97,7 @@ const EN = {
   '最新の試作の確認結果をもとに修正案をまとめてください。本制作はまだ始めないでください。':
     'Draft fixes based on the review of the latest trial. Don\'t start the full production yet.',
   '許可するシーン再生成回数': 'Allowed scene retries', '許可する復旧回数': 'Allowed recoveries', 'この範囲で許可・更新': 'Allow / update',
-  '比較するシーン番号': 'Scene to compare', 'テイク比較を開く': 'Open take comparison', '品質確認を続ける': 'Continue the review',
+  '比較するシーン番号': 'Scene to compare', 'テイク比較を頼む': 'Ask for a take comparison', '品質確認を続ける': 'Continue the review',
   // 接続
   '画像入力も確認中…': 'Checking image input too…', '指定のモデルが見つかりません': 'The configured model was not found',
   '(起動待ち)': '(starting)', '接続済み': 'connected', '未接続': 'not connected', '(絞り込み)': ' (core)',

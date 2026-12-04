@@ -116,7 +116,7 @@ class Media:
         # Recover finished originals from old history without rerunning an LLM or any generation.
         # Also remember which prompt / direction each job or project came from (the tool_start right before its tool_result), so the
         # finished card can say what it is (2026-12-03: the user mistook the previous output for the result of a new request).
-        # origins also keeps the tool and its arguments, so the finished card can offer "one more" with the same settings (server-side only).
+        # origins: job / project → それを始めたツールと引数。完成品カードに「指示」を添えるのに使う
         decoder = json.JSONDecoder()
         origins = trace_origins(snapshot.get('events',[]))
         prompts = {origin: origin_text(args) for origin, (_, args) in origins.items() if origin_text(args)}
@@ -135,10 +135,6 @@ class Media:
         for item in reversed(list(outputs.values())):
             if item['url'] not in seen:
                 item['prompt'] = prompts.get(item['origin_id'])
-                tool, args = origins.get(item['origin_id'], (None, None))
-                # 同じ設定でもう 1 枚 / 1 本(seed だけ変える)が使えるのは、単発の生成だけ(MV・ショートは retry_scene で直す)
-                item['again'] = {'generate_image': 'image', 'generate_video': 'video'}.get(tool) if not item['assembled'] else None
-                item['_origin'] = (tool, args) if item['again'] else None
                 result.append(item)
                 seen.add(item['url'])
         return result

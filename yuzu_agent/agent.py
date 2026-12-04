@@ -251,29 +251,6 @@ class Agent:
                 self.tasks.pop(chat, None)
         task.add_done_callback(finished)
 
-    async def run_from_ui(self, chat, name, args, note):
-        """画面のボタン(もう 1 枚)から、LLM を通さずに生成を 1 回だけ始める。押したこと自体が承認。ディスク残量のガードは同じく効く。
-        引数は MCP のスキーマで検査し、タイムラインに「画面から実行」の札、会話の履歴に内部メモを残す(LLM が次のターンで知るため)。"""
-        tool = self.mcp.tools.get(name)
-        if tool is None:
-            raise ValueError("Studio にこのツールがありません。")
-        errors = list(Draft202012Validator(tool["inputSchema"]).iter_errors(args))
-        if errors:
-            raise ValueError("引数がスキーマに合いません: " + errors[0].message[:160])
-        guard(self.config, name, args)
-        self.store.event(chat, "notice", {"text": f"画面から実行({note}): {name} " + json.dumps(args, ensure_ascii=False)[:300]})
-        self.store.event(chat, "tool_start", {"name": name, "args": args})
-        result = self.media.normalize(await self.mcp.call(name, args))
-        self.store.event(chat, "tool_result", {"name": name, "text": result["text"], "assets": result["assets"]})
-        if result["is_error"]:
-            raise ValueError("Studio がエラーを返しました: " + result["text"][:200])
-        self.track(chat, name, args, result["objects"])
-        job = next((o.get("job_id") for o in result["objects"] if isinstance(o, dict) and o.get("job_id")), None)
-        self.store.message(chat, {"role": "user", "_internal": True,
-                                  "content": f"[画面の操作] ユーザーが「{note}」を押し、{name} を実行しました(job_id {job}、seed {args.get('seed')})。"
-                                             "このジョブは画面が監視しています。同じ生成を繰り返さないでください。"})
-        return job
-
     async def english_prompt(self, chat, name, prompt):
         """日本語の prompt を studio の enhance_prompt(MiniMax 公式の書き方、英語)に通す。直せなければ元のまま(札で知らせる)。"""
         tab = "image" if name == "generate_image" else "video"

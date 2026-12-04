@@ -54,10 +54,6 @@ def register_mimetypes():
         mimetypes.add_type(mime, ext)
 
 
-class OutputRef(BaseModel):
-    url: str = Field(min_length=1, max_length=200)
-
-
 class RenameInput(BaseModel):
     title: str = Field(min_length=1, max_length=80)
 
@@ -79,12 +75,6 @@ class BudgetInput(BaseModel):
     kind: str = Field(default='mv',pattern='^(mv|short)$')
     retries: int = Field(default=0,ge=0,le=3)
     recoveries: int = Field(default=0,ge=0,le=2)
-
-
-class CompareInput(BaseModel):
-    project_id: str = Field(pattern='^[a-zA-Z0-9_-]+$',max_length=128)
-    kind: str = Field(default='mv',pattern='^(mv|short)$')
-    index: int = Field(ge=1,le=1000)
 
 
 def create_app(config=None, mcp=None, llm=None):
@@ -166,46 +156,6 @@ def create_app(config=None, mcp=None, llm=None):
     async def new_chat():
         return {"id": store.new_chat(auto=config.auto_approve)}
 
-    def finished_item(chat, url):
-        item = next((i for i in media.finished(store.snapshot(chat)) if i["url"] == url), None)
-        if item is None:
-            raise HTTPException(404, "この会話の完成品が見つかりません。画面を更新してください。")
-        return item
-
-    @app.post("/api/chats/{chat}/again")
-    async def again(chat: str, body: OutputRef):
-        """完成品カードの「もう 1 枚 / もう 1 本」: 同じ設定で seed だけ変えて、LLM を通さずに生成を始める。"""
-        require_chat(chat)
-        if not mcp.task or mcp.task.done():
-            raise HTTPException(503, "MCPが未接続です。設定を確認して再起動してください。")
-        item = finished_item(chat, body.url)
-        if not item.get("again") or not item.get("_origin"):
-            raise HTTPException(409, "この完成品は同じ設定での作り直しに対応していません(MV・ショートはシーンのやり直しで直します)。")
-        name, args = item["_origin"]
-        args = {k: v for k, v in dict(args).items() if k not in ("seed", "wait", "timeout_s")}
-        args.update(seed=random.randint(1, 2**31 - 1), wait=False)
-        try:
-            job = await agent.run_from_ui(chat, name, args, "もう 1 枚" if item["again"] == "image" else "もう 1 本")
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from None
-        except RuntimeError as exc:
-            raise HTTPException(502, str(exc)) from None
-        return {"job_id": job, "seed": args["seed"]}
-
-    @app.post("/api/chats/{chat}/attachments/from-output")
-    async def attach_output(chat: str, body: OutputRef):
-        """完成品カードの「参照に使う」: 完成した画像を、次の依頼の添付(参照画像)にする。Studio には登録済みなので取り込み直さない。"""
-        require_chat(chat)
-        item = finished_item(chat, body.url)
-        if not item.get("mime", "").startswith("image/") or not item.get("media_id"):
-            raise HTTPException(409, "参照に使えるのは、Studio に登録された画像だけです。")
-        path = media.resolve(item["url"].rsplit("/", 1)[-1])
-        data = {"attachment_id": uid(), "media_id": item["media_id"], "kind": "image", "name": item["name"],
-                "size": Path(path[0]).stat().st_size if path else 0,
-                "asset": {"url": item["url"], "mime": item["mime"], "name": item["name"]}}
-        store.execute("INSERT INTO attachments VALUES (?,?,?)", (data["attachment_id"], chat, json.dumps(data, ensure_ascii=False)))
-        return data
-
     @app.get("/api/chats/{chat}/draft")
     async def draft(chat: str):
         """返事の下書き(stream で届いた分)。画面が処理中だけ短い間隔で読む。思考は文字数だけ。"""
@@ -262,7 +212,7 @@ def create_app(config=None, mcp=None, llm=None):
             if running and isinstance(approval['summary'], dict):
                 approval['summary']['text'] = (f'⚠ この会話で制作 {running} がまだ進行中です。承認すると、もう 1 本作ります(GPU を 10〜20 分使います)。\n'
                                                + str(approval['summary'].get('text') or ''))
-        snapshot['finished'] = [{k: v for k, v in item.items() if k != '_origin'} for item in media.finished(snapshot)]
+        snapshot['finished'] = media.finished(snapshot)
         return snapshot
 
     @app.post("/api/chats/{chat}/messages", status_code=202)
@@ -300,20 +250,6 @@ def create_app(config=None, mcp=None, llm=None):
             agent.queue_review(watched,{'objects':[data],'text':json.dumps(data,ensure_ascii=False),'assets':[]})
             agent.start_reviews()
         return {'ok':True}
-
-    @app.post('/api/chats/{chat}/compare')
-    async def compare(chat: str, body: CompareInput):
-        require_chat(chat)
-        watched=store.db.execute("SELECT id FROM watches WHERE chat=? AND type='project' AND id=? AND kind=?",(chat,body.project_id,body.kind)).fetchone()
-        if not watched: raise HTTPException(422,'この会話のプロジェクトを選んでください。')
-        args={'project_id':body.project_id,'kind':body.kind,'index':body.index}
-        try:
-            result=media.normalize(await mcp.call('list_scene_takes',args))
-            if result['is_error']:raise RuntimeError('このシーンのテイクを取得できません。')
-            agent.remember_result(chat,'list_scene_takes',args,result)
-            return {'ok':True}
-        except RuntimeError as exc:
-            raise HTTPException(502,config.redact(str(exc))) from None
 
     @app.post("/api/chats/{chat}/attachments")
     async def upload(chat: str, file: UploadFile):

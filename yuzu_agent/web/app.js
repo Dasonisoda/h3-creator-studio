@@ -94,6 +94,8 @@ function prose(text) {
   }
   return root;
 }
+// ボタンから入力欄に言葉を入れる(送るのはあなた)。末尾が「、」や「, 」なら続きを書いてもらう
+function suggest(text) { const box = $('#message'); box.value = text; box.focus(); box.setSelectionRange(text.length, text.length); $('#composer').scrollIntoView({behavior:'smooth', block:'end'}); }
 function showError(message) { $('#alert').textContent = t(message); $('#alert').hidden = !message; }
 async function api(path, options = {}) {
   const r = await fetch('/api' + path, {...options, headers: {'X-Yuzu-Request': '1', 'Content-Type': 'application/json'}});
@@ -366,22 +368,17 @@ function renderFinished(chat) {
     const open = el('a','','原本を開く'); open.href=a.url; open.target='_blank'; open.rel='noopener';
     const download = el('a','','ダウンロード'); download.href=a.url; download.download=a.name;
     links.append(open,download);
-    if (a.again) {      // 同じ設定で seed だけ変えて、LLM を通さずにもう 1 枚 / 1 本
-      const more = el('button','', a.again === 'video' ? 'もう 1 本' : 'もう 1 枚'); more.type = 'button';
-      more.title = t('同じ指示・同じ設定で、seed だけ変えて作ります(エージェントの LLM は使いません)');
-      more.onclick = act(async () => { more.disabled = true; try { await post(`/chats/${chat.id}/again`, {url: a.url}); await refresh(); } finally { more.disabled = false; } });
+    // 画面は Studio の操作を直接は実行しない(エージェントは「言葉で頼めて、結果が見える」まで)。ボタンは言葉を入力欄に入れるだけ。送るのはあなた、作るのは LLM
+    if (!a.assembled && a.media_id && type !== 'audio') {
+      const more = el('button','', type === 'video' ? 'もう 1 本' : 'もう 1 枚'); more.type = 'button'; more.title = t('入力欄に言葉を入れます(送るのはあなた、作るのはエージェント)');
+      more.onclick = () => suggest(type === 'video'
+        ? L(`完成品 ${a.name}(ID ${a.media_id})を、同じ指示・同じ設定で seed だけ変えてもう 1 本作って`, `Make one more of ${a.name} (ID ${a.media_id}) with the same prompt and settings, only a new seed`)
+        : L(`完成品 ${a.name}(ID ${a.media_id})を、同じ指示・同じ設定で seed だけ変えてもう 1 枚作って`, `Make one more of ${a.name} (ID ${a.media_id}) with the same prompt and settings, only a new seed`));
       links.append(more);
     }
-    if (type === 'img' && a.media_id) {   // 次の依頼の参照画像(添付)にする
-      const ref = el('button','','参照に使う'); ref.type = 'button';
-      ref.title = t('この画像を添付して、次の依頼(「この人物で MV を作って」など)に使います');
-      ref.onclick = act(async () => {
-        if (draft(chat.id).some(d => d.asset?.url === a.url)) throw new Error('この画像は既に添付しています。');
-        if (draft(chat.id).length >= 12) throw new Error('一度に添付できる素材は12件までです。');
-        const data = await post(`/chats/${chat.id}/attachments/from-output`, {url: a.url});
-        draft(chat.id).push(data); if (state.chat === chat.id) renderAttachments();
-        $('#composer').scrollIntoView({behavior:'smooth', block:'end'}); $('#message').focus();
-      });
+    if (type === 'img' && a.media_id) {
+      const ref = el('button','','参照に使う'); ref.type = 'button'; ref.title = t('入力欄に言葉を入れます(送るのはあなた、作るのはエージェント)');
+      ref.onclick = () => suggest(L(`画像 ${a.media_id}(${a.name})を参照にして、`, `Using image ${a.media_id} (${a.name}) as the reference, `));
       links.append(ref);
     }
     card.append(links,raw('div','small',a.title));
@@ -436,8 +433,8 @@ function renderProduction(chat) {
     save.onclick=act(async()=>{await post(`/chats/${chat.id}/budget`,{project_id:w.id,kind:w.kind,retries:Number(retries.value),recoveries:Number(recovery.value)});await refresh();});
     box.append(retries,recovery,save);root.append(box);
     const compareBox=el('div','automation-budget'), scene=el('input');scene.type='number';scene.min='1';scene.max='1000';scene.value='1';scene.setAttribute('aria-label',t('比較するシーン番号'));
-    const compare=el('button','','テイク比較を開く');compare.type='button';
-    compare.onclick=act(async()=>{compare.disabled=true;try{await post(`/chats/${chat.id}/compare`,{project_id:w.id,kind:w.kind,index:Number(scene.value)});await refresh();$('#take-comparisons')?.scrollIntoView({behavior:'smooth',block:'start'});}finally{compare.disabled=false;}});
+    const compare=el('button','','テイク比較を頼む');compare.type='button';compare.title=t('入力欄に言葉を入れます(送るのはあなた、作るのはエージェント)');
+    compare.onclick=()=>suggest(L(`${w.kind} プロジェクト ${w.id} のシーン ${Number(scene.value)} のテイクを並べて見せて(list_scene_takes)`,`Show the takes of scene ${Number(scene.value)} of ${w.kind} project ${w.id} side by side (list_scene_takes)`));
     compareBox.append(el('span','','シーン'),scene,compare);root.append(compareBox);
     const review=el('button','','品質確認を続ける');review.type='button';review.disabled=chat.status!=='idle';
     review.onclick=act(async()=>{await post(`/chats/${chat.id}/messages`,{lang,text:L(`${w.kind}プロジェクト ${w.id} の品質確認を続けてください。保存済みの判定を維持し、未確認シーンだけフレームを確認してrecord_scene_checkへ短く保存してください。今回は検査と記録だけ行い、生成・再生成・テイク変更は行わないでください。`,`Continue the quality review of ${w.kind} project ${w.id}. Keep saved verdicts, check frames only for unchecked scenes and save them briefly with record_scene_check. Only inspect and record this time; no generation, regeneration or take changes.`)});await refresh();});
