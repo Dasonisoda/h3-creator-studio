@@ -325,7 +325,10 @@ $('#auto').onchange = act(async () => { if (!state.chat) return; await post(`/ch
 $('#test-connection').onclick = act(async () => { const b = $('#test-connection'); b.disabled = true; b.textContent = '画像入力も確認中…'; try { const r = await post('/connection-test'); showError(r.ok ? 'LLM接続OK · 画像認識: ' + (r.vision_status || '未確認') : '指定のモデルが見つかりません'); await connectionStatus(); } finally { b.disabled = false; b.textContent = 'LLM 接続を確認'; } });
 async function connectionStatus() {
   const status = await api('/status');
-  $('#connection').textContent = `${status.model}\n${status.base_url}\nMCP ${status.mcp_connected ? '接続済み' : '未接続'} · ${status.tools} tools\n画像認識: ${status.vision_status || '未確認'}`;
+  const llmLine = status.provider === 'studio'
+    ? `同梱 LLM: ${status.model_label || '(起動待ち)'}` + (status.context_tokens ? ` · 文脈 ${status.context_tokens}` : '') + (status.thinking ? ' · 思考 ON' : '')
+    : `${status.model_label || status.model}\n${status.base_url}` + (status.thinking ? ' · 思考 ON' : '');
+  $('#connection').textContent = `${llmLine}\nMCP ${status.mcp_connected ? '接続済み' : '未接続'} · ${status.tools} tools${status.tools_mode === 'core' ? '(絞り込み)' : ''}\n画像認識: ${status.vision_status || '未確認'}`;
   $('#vision-note').textContent = status.vision ? '生成完了後、画像・動画フレームを自動確認します。修正・再生成は承認後に実行。画像入力は直近4枚・長辺1024pxまで。連続動作・音声は直接確認できません。' : '生成・変更・削除は承認後に実行。画像認識: ' + (status.vision_status || '未確認') + '。自動品質確認は判定保留になります。';
   return status;
 }

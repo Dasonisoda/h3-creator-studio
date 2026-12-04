@@ -88,3 +88,20 @@ async def test_llm_request_retries_when_the_connection_drops(tmp_path, monkeypat
 
 async def _noop():
     return None
+
+
+def test_model_label_for_the_connection_panel(tmp_path):
+    """画面の接続情報: studio の同梱 LLM なら studio が返す名前(Gemma 4 E4B)、無ければファイル名、自分の LLM ならモデル ID。"""
+    from yuzu_agent.config import Config
+    from yuzu_agent.llm import LLM
+    base = '[studio]\nroot = "' + str(tmp_path) + '"\nurl = "http://127.0.0.1:8700"\n'
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[llm]\nprovider = "studio"\n' + base, encoding="utf-8")
+    llm = LLM(Config.load(cfg))
+    assert llm.model_label == ""
+    llm._studio = {"base_url": "http://127.0.0.1:8701/v1", "model": "/x/models/gemma-4-E4B-it-Q4_0.gguf", "context_tokens": 16384, "label": ""}
+    assert llm.model_label == "gemma-4-E4B-it-Q4_0.gguf"
+    llm._studio["label"] = "Gemma 4 E4B"
+    assert llm.model_label == "Gemma 4 E4B" and llm.context_tokens == 16384
+    cfg.write_text('[llm]\nbase_url = "http://x/v1"\nmodel = "qwen"\napi_key_file = "k"\n' + base, encoding="utf-8")
+    assert LLM(Config.load(cfg)).model_label == "qwen"

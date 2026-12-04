@@ -16,7 +16,7 @@ class LLM:
         self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認"}
         self._checked_at = 0
         self._probe_lock = asyncio.Lock()
-        self._studio = {"base_url": "", "model": "", "context_tokens": 0}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
+        self._studio = {"base_url": "", "model": "", "context_tokens": 0, "label": ""}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
         self._transport = None                                                  # テストで httpx.MockTransport を差す
 
     @property
@@ -26,6 +26,13 @@ class LLM:
     @property
     def model(self) -> str:
         return self._studio["model"] if self.config.provider == "studio" else self.config.model
+
+    @property
+    def model_label(self) -> str:
+        """画面に出す LLM の名前。studio の同梱 LLM なら「Gemma 4 E4B」のような名前(studio が返す)、自分の LLM ならモデル ID。"""
+        if self.config.provider == "studio":
+            return self._studio["label"] or (self._studio["model"].rsplit("/", 1)[-1].rsplit("\\", 1)[-1] if self._studio["model"] else "")
+        return self.config.model
 
     @property
     def context_tokens(self) -> int:
@@ -45,7 +52,7 @@ class LLM:
             raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
         js = r.json()
         self._studio = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or ""),
-                        "context_tokens": max(0, int(js.get("context_tokens") or 0))}
+                        "context_tokens": max(0, int(js.get("context_tokens") or 0)), "label": str(js.get("label") or "")}
         if not self._studio["base_url"] or not self._studio["model"]:
             raise RuntimeError("StudioがLLMの接続先を返しませんでした。")
 

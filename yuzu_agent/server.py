@@ -128,6 +128,8 @@ def create_app(config=None, mcp=None, llm=None):
     @app.get("/api/status")
     async def status():
         return {"model": config.model, "base_url": config.base_url, "studio_url": config.studio_url,
+                "provider": config.provider, "model_label": getattr(llm, "model_label", "") or config.model,
+                "context_tokens": getattr(llm, "context_tokens", 0), "thinking": config.wants_thinking(), "tools_mode": config.tools,
                 "mcp_connected": bool(mcp.task and not mcp.task.done()), "tools": len(agent.schemas()),
                 "mcp_error": mcp.error, **getattr(llm, 'capabilities', {"vision":None,"vision_status":"未確認"})}
 
