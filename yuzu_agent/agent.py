@@ -153,8 +153,8 @@ def history_budget(context_tokens, fixed_text, images=IMAGE_ALLOWANCE):
     return max(3000, min(65000, int(free * CHARS_PER_TOKEN)))
 
 
-def context_messages(messages, budget=65000):
-    """Keep complete user turns, so tool responses never lose their assistant call."""
+def trim_history(messages, budget=65000):
+    """Keep complete user turns, so tool responses never lose their assistant call. → (残した messages, 落とした user ターンの数)"""
     groups = []
     for msg in messages:
         if msg["role"] == "user" or not groups:
@@ -169,7 +169,11 @@ def context_messages(messages, budget=65000):
         size += n
     if size > 120000:
         raise RuntimeError("このターンの文脈が大きすぎます。新しい会話に制作IDを渡して続けてください。")
-    return [m for g in kept for m in g]
+    return [m for g in kept for m in g], len(groups) - len(kept)
+
+
+def context_messages(messages, budget=65000):
+    return trim_history(messages, budget)[0]
 
 
 class Agent:
@@ -182,7 +186,8 @@ class Agent:
         self.budgets = Budgets(store)
         self.reviewing = set()        # 自動の品質確認をしている会話(小さい LLM の判定で再生成を自動で始めないため)
         self.drafts = {}                  # 会話 → 返事の下書き(stream で届いた分)。画面が短い間隔で読む(GET /api/chats/{id}/draft)
-        self.latest_images_only = set()   # 単発の生成の確認中: LLM に渡す画像を、その生成の結果だけにする(前の完成品を「参照画像」と取り違えた)
+        self.latest_images_only = set()
+        self.trim_told = set()            # 「古いやりとりは渡していません」を知らせた会話   # 単発の生成の確認中: LLM に渡す画像を、その生成の結果だけにする(前の完成品を「参照画像」と取り違えた)
 
     def schemas(self):
         tools = []
@@ -400,8 +405,13 @@ class Agent:
                         if '_image_assets' not in msg:
                             msg['_image_assets'] = [a['asset'] for a in event.get('attachments', []) if a.get('kind') == 'image' and a.get('asset')]
                 schemas = self.schemas()
-                history = context_messages(history, history_budget(getattr(self.llm, "context_tokens", 0),
-                                                                   messages[0]["content"] + state_message["content"] + json.dumps(schemas, ensure_ascii=False)))
+                history, dropped = trim_history(history, history_budget(getattr(self.llm, "context_tokens", 0),
+                                                                       messages[0]["content"] + state_message["content"] + json.dumps(schemas, ensure_ascii=False)))
+                if dropped and chat not in self.trim_told:
+                    # 文脈に収まらない古いやりとりは LLM に渡さない。一度だけ知らせる(VRAM の小さい PC では新しい会話が軽い。制作メモは引き継げる)
+                    self.trim_told.add(chat)
+                    self.store.event(chat, "notice", {"text": f"会話が長くなったので、古いやりとり({dropped} 件)は LLM に渡していません(決めたことと素材は制作メモに残っています)。"
+                                                              "次の制作は新しい会話で始めると軽くなります。続きなら、制作 ID を伝えれば引き継げます。"})
                 # Include up to four most recent images, without persisting base64 in SQLite.
                 allowance = IMAGE_ALLOWANCE
                 delivered_scenes = []

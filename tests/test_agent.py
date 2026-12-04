@@ -599,3 +599,20 @@ async def test_finished_or_non_generating_results_still_go_back_to_the_llm(confi
     await agent.tasks[chat]
     assert len(llm.requests) == 2                                                       # 生成でなければ今までどおり LLM が続ける
     store.db.close()
+
+
+async def test_dropped_history_is_announced_once(config):
+    """文脈に収まらず古いターンを落とし始めたら、一度だけ知らせる(新しい会話を勧める)。"""
+    from yuzu_agent.agent import trim_history
+    groups = [[{"role": "user", "content": "x" * 1000}, call("studio_status", {}, str(i)), {"role": "tool", "tool_call_id": str(i), "content": "ok"}] for i in range(6)]
+    kept, dropped = trim_history([m for g in groups for m in g], budget=2400)
+    assert dropped >= 1 and len(kept) // 3 + dropped == 6 and kept[0]["role"] == "user"
+    agent, store, mcp, llm, chat = setup(config, {"role": "assistant", "content": "了解"}, {"role": "assistant", "content": "了解"})
+    llm.context_tokens = 3000                                          # 固定部分でほぼ埋まる小さい文脈
+    for i in range(3):
+        store.message(chat, {"role": "user", "content": "古い依頼 " + "あ" * 1500}); store.message(chat, {"role": "assistant", "content": "はい"})
+    agent.submit(chat, "次の依頼"); await agent.tasks[chat]
+    agent.submit(chat, "その次"); await agent.tasks[chat]
+    notices = [e for e in store.snapshot(chat)["events"] if e["kind"] == "notice" and "古いやりとり" in e["text"]]
+    assert len(notices) == 1
+    store.db.close()

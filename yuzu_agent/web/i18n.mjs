@@ -184,6 +184,7 @@ const PATTERNS = [
     '⚠ Production $1 is still running in this chat. Approving makes another one (uses the GPU for 10–20 min).'],
   [/^(\S+): 実行を(承認|拒否)しました。$/, (m, n, k) => `${n}: ${k === '承認' ? 'approved' : 'declined'}.`],
   [/^生成中 (\d+)%$/, 'generating $1%'], [/^生成中 (\d+)\/(\d+)$/, 'generating $1/$2'],
+  [/^会話が長くなったので、古いやりとり\((\d+) 件\)は LLM に渡していません[\s\S]*$/, 'The chat has grown long, so the oldest $1 turns are no longer sent to the LLM (decisions and materials stay in the production memo). Start the next production in a new chat to keep it light; to continue, give it the production ID.'],
   [/^おまかせで実行: (\S+) ([\s\S]*)$/, 'Auto-run: $1 $2'],
   [/^画面から実行\((.+?)\): (\S+) ([\s\S]*)$/, (m, note, n, a) => `Run from the page (${translate(note, 'en')}): ${n} ${a}`],
   [/^日本語の指示を MiniMax 公式の書き方\(英語\)に直しました: ([\s\S]*)$/, 'Rewrote the Japanese prompt into MiniMax\'s official form: $1'],
