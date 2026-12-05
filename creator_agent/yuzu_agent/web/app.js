@@ -120,13 +120,14 @@ function renderEvent(e) {
       const card = el('div', 'asset');
       let media;
       if (a.mime.startsWith('image/')) { media = el('img'); media.alt = a.name; media.loading = 'lazy'; }
-      else if (a.mime.startsWith('video/')) { media = el('video'); media.controls = true; media.preload = 'none'; }
+      else if (a.mime.startsWith('video/')) { media = el('video'); media.controls = true; media.preload = 'metadata'; }   // metadata で最初のコマが出る(none だと再生まで黒いまま。2026-12-05)
       else if (a.mime.startsWith('audio/')) { media = el('audio'); media.controls = true; media.preload = 'none'; }
       if (!a.url.startsWith('/media/')) continue;
-      if (media) { media.src = a.url; card.append(media); }
+      if (media) { media.src = a.url + (a.mime.startsWith('video/') ? '#t=0.1' : ''); card.append(media); }   // #t=0.1 で先頭のコマを確実に描く
       const link = raw('a', '', a.name); link.href = a.url; link.target = '_blank'; link.rel = 'noopener'; card.append(link); grid.append(card);
     }
-    if (['get_project','get_job','preview_scenes','進捗監視'].includes(e.name)) details.append(grid);
+    // 進捗監視(自動)と preview_scenes・get_project(コマのシート)は畳んだ結果の中に。get_job は LLM が「最新の動画を見せて」で呼ぶので表に出す(2026-12-05)
+    if (['get_project','preview_scenes','進捗監視'].includes(e.name)) details.append(grid);
     else article.append(grid);
   } else article.append(el('div', 'prose', e.text));
   const finished = $('#finished');
@@ -335,7 +336,7 @@ function renderComparisons(chat) {
       if(!take.url.startsWith('/media/'))continue;
       const card=el('article','finished-card');
       card.append(el('strong','',`${index===0?'A':'B'} · ${take.take_id}${take.active?'（現在採用中）':''}`));
-      const player=el('video');player.src=take.url;player.controls=true;player.preload='none';card.append(player);
+      const player=el('video');player.src=take.url+'#t=0.1';player.controls=true;player.preload='metadata';card.append(player);
       const choose=el('button','',take.active?'採用中':'このテイクの採用を依頼');choose.disabled=take.active||chat.status!=='idle';choose.type='button';
       choose.onclick=act(async()=>{await post(`/chats/${chat.id}/messages`,{lang,text:L(`${comparison.kind}プロジェクト ${comparison.project} のシーン${comparison.index}は、テイク ${take.take_id} を採用してください。`,`For ${comparison.kind} project ${comparison.project}, scene ${comparison.index}, please use take ${take.take_id}.`)});await refresh();});
       card.append(choose);grid.append(card);
@@ -367,7 +368,7 @@ function renderFinished(chat) {
     const card = el('article','finished-card');
     const type = a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('audio/') ? 'audio' : 'img';
     const player = el(type);
-    player.src = a.url;
+    player.src = a.url + (type === 'video' ? '#t=0.1' : '');     // 先頭のコマを描く(metadata だけだと黒いことがある)
     if (type === 'img') { player.alt = a.title; player.loading='lazy'; }
     else { player.controls=true; player.preload='metadata'; }
     card.append(raw('h3','', (index===0 ? t('最新 · ') : '') + t(a.assembled ? '完成動画' : type==='video' ? '生成動画' : type==='audio' ? '生成音楽' : '生成画像')),player);

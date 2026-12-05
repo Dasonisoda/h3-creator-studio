@@ -51,6 +51,7 @@ CORE = """あなたはYUZU Creator Studio専用の日本語の制作アシスタ
 ユーザーの目的・世界観・素材ID・採用結果・次の作業はupdate_productionで短く保存してください(段階 stage と依頼の原文 requests は自動で記録されます)。
 既定値は提案値です。明示的なユーザー指定を優先し、矛盾時は最新の指示を保存してください。
 5〜15秒の動画1本は generate_video(画像を使うなら mode=ref2va と reference_ids、またはfl2va と first_image_id)です。create_short_video は30秒以上の物語動画で、5秒には使えません。
+「最新の動画(画像・曲)を見せて」と頼まれたら list_media(kind と limit=1)を呼んでください。結果の画像・動画・曲は画面に出ます(本文に状態を書くだけでは見えません)。
 生成物のIDは結果の outputs[].id です。ジョブIDとは別で、参照画像や素材にはジョブIDでなく outputs[].id を渡してください。
 操作は本文に書くだけでは実行されません。「生成を開始します」と書くときは、同じ応答でそのツールを呼んでください。
 生成は非同期です。受け付けたらIDと開始状況を報告してこのターンを終えてください。
@@ -82,16 +83,21 @@ NARRATED_ACTION = re.compile(r"(生成|作成|制作|再生成|やり直|解析|
 # 2026-12-04: E4B が「ジョブの状態を確認します」と書いて何も呼ばずに終わるのを 3 ターン続けた(studio_status を呼んだ回もある)ので、確認・探す・取得も宣言とみなす
 
 
+ASKS_USER = re.compile(r"(教えてください|お知らせください|ご提供|お聞かせ|ご指定ください|選んでください|いただけますか|いただけますでしょうか|でしょうか|ますか|ですか|？|\?)")
+
+
 def mentions_tool(text, schemas):
     """本文がツール名を挙げているか、または「生成を開始します」のように操作を宣言しているか
     (ツールを呼ばずに本文に書くだけで終わる小さいモデルの検出。2026-12-03: E4B は「桜の木を描いて」に「生成を開始します。」とだけ返して 3 回とも呼ばなかった)。"""
     names = [t["function"]["name"] for t in schemas]
-    # ユーザーへの問いかけ(「生成を開始しますか？」「進めてよろしいでしょうか」)は宣言ではない。26B はよく確認してから動くので、
-    # 問いの文を言い直しで無理に実行させない(2026-12-05)。問いの文(か / ？ / ? で終わる文)を除いてから見る
-    statements = "".join(s for s in re.split(r"(?<=[。\n！!？?])", text) if not re.search(r"(か|\?|？)\s*$", s.strip()))
-    if any(re.search(r"(?<![a-z_])" + re.escape(n) + r"(?![a-z_])", statements) for n in names):
+    # ユーザーに何かを聞いている返事(「生成を開始しますか？」「素材を教えてください」「情報をご提供いただけますでしょうか」)は、
+    # ユーザーの答えを待つのが正しいので言い直さない(2026-12-05: 26B の確認、E4B の「情報をもとに初期案を作成いたします」で空振りの
+    # studio_status を強制していた)。宣言だけの返事(「生成を開始します。」)が対象
+    if ASKS_USER.search(text):
+        return False
+    if any(re.search(r"(?<![a-z_])" + re.escape(n) + r"(?![a-z_])", text) for n in names):
         return True
-    return bool(NARRATED_ACTION.search(statements))
+    return bool(NARRATED_ACTION.search(text))
 
 
 # 非同期で始まる生成(受け付けたらターンを終える)。値は (日本語の名前, 英語の名前)
