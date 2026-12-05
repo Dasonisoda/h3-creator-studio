@@ -70,7 +70,7 @@ class McpServerTest(unittest.TestCase):
         server = ms.build_server()
         tools = asyncio.run(server.list_tools())
         self.assertEqual([t.name for t in tools], [f.__name__ for f in ms.TOOLS])
-        self.assertEqual(len(tools), 29)
+        self.assertEqual(len(tools), 31)
         self.assertTrue(all(t.description for t in tools))
         self.assertIn("retry_scene", server.instructions)
         gen = next(t for t in tools if t.name == "generate_image")
@@ -146,6 +146,33 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(posts[2]["kind"], "h3.ref2va")
         self.assertEqual(posts[2]["params"], {"prompt": "<Picture 1> sings with <Audio 1>", "seconds": 0, "style": "none", "seed": 3,
                                               "references": ["i1", "a1"], "vocal_lock": True})
+
+    def test_video_mode_is_inferred_from_the_images_given(self):
+        """first_image_id だけ渡して mode を省いても fl2va に、reference_ids なら ref2va に(2026-12-05: 既定の t2va で最後のコマが捨てられた)。"""
+        self.use({("POST", "/api/jobs"): {"id": "v1"}, ("GET", "/api/jobs/v1"): {"id": "v1", "status": "queued"},
+                  ("GET", "/api/status"): {"gpu": {"total_mib": 48935}}, ("GET", "/api/gallery"): []})
+        asyncio.run(ms.generate_video("walk on", first_image_id="f1", wait=False))
+        asyncio.run(ms.generate_video("<Picture 1> walks", reference_ids=["i1"], wait=False))
+        asyncio.run(ms.generate_video("rain", wait=False))
+        kinds = [c[2]["kind"] for c in self.studio.calls if c[0] == "POST"]
+        self.assertEqual(kinds, ["h3.fl2va", "h3.ref2va", "h3.t2va"])
+        self.assertEqual([c[2] for c in self.studio.calls if c[0] == "POST"][0]["params"]["first_image"], "f1")
+
+    def test_join_videos_posts_ids_in_order_and_returns_the_export_job(self):
+        self.use({("POST", "/api/edit/join"): {"id": "e1", "state": {"clips": [{"id": "a"}, {"id": "b"}]}, "job": {"id": "j9", "kind": "edit.export", "status": "queued"}}})
+        out = asyncio.run(ms.join_videos(["a", "b"], "つなぐ"))
+        self.assertEqual(out, {"edit_id": "e1", "job_id": "j9", "status": "queued", "clips": 2})
+        body = [c[2] for c in self.studio.calls if c[0] == "POST"][-1]
+        self.assertEqual((body["ids"], body["name"]), (["a", "b"], "つなぐ"))
+
+    def test_extract_frame_posts_to_the_gallery_frame_endpoint(self):
+        self.use({("POST", "/api/gallery/v9/frame"): {"id": "f1", "kind": "image", "tab": "video", "filename": "v9_4.96s.png", "width": 1344, "height": 768,
+                                                      "url": "/outputs/image/frame_x.png", "params": {"source_id": "v9", "source_s": 4.958, "frame": True}}})
+        out = asyncio.run(ms.extract_frame("v9"))
+        self.assertEqual((out["id"], out["kind"]), ("f1", "image"))
+        self.assertEqual([c[2] for c in self.studio.calls if c[0] == "POST"][-1], {})          # t 無し = 最後のコマ
+        asyncio.run(ms.extract_frame("v9", t=2.5))
+        self.assertEqual([c[2] for c in self.studio.calls if c[0] == "POST"][-1], {"t": 2.5})
 
     def test_video_resolution_follows_the_image_aspect_and_the_gpu(self):
         gallery = [{"id": "wide", "kind": "image", "width": 1920, "height": 1024}, {"id": "tall", "kind": "image", "width": 512, "height": 896},

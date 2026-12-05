@@ -26,6 +26,6 @@ def test_core_tools_are_a_subset_and_small(tmp_path):
     full = {t["function"]["name"] for t in _agent(config, "full").schemas()}
     core = {t["function"]["name"] for t in _agent(config, "core").schemas()}
     assert core == A.CORE_TOOLS and core < full
-    assert len(core) <= 24 and {"create_music_video", "retry_scene", "record_scene_check", "compare_character", "analyze_materials"} <= core
+    assert len(core) <= 26 and {"create_music_video", "retry_scene", "record_scene_check", "compare_character", "analyze_materials"} <= core
     assert "upload_media" not in full                      # もともと LLM には出していない
     assert A.MAX_CALLS["core"] == 3 and A.MAX_CALLS["full"] == 4

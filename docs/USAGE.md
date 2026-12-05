@@ -483,14 +483,16 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 - 使う設定: setup の最後に「制作エージェントを使いますか?」と聞く(既定 はい)。はいなら顔照合の道具(下の節。CPU、約 280MB)も一緒に入る(v2.5.6。品質確認が人物の同一性を数値で確かめるため)。コマンドなら `.\setup.bat --agent` か `--only agent`(Linux は `./setup.sh`)。`--no-agent` で聞かない。
   答えは `studio.local.toml` の `[components.agent] enabled` に書かれる(手で `true` / `false` にしてもよい)。コードは同梱で、管理役の仮想環境で別プロセスとして動くので、**追加のダウンロードは無い**(E4B は管理役が元々使う。大きい LLM は `[llm] model` で別に選ぶ)。
   v2.4 までの別導入(`components/agent/`)があれば、setup がその `config.toml` の設定を `studio.local.toml` の `[agent]` に写す。フォルダは消してよい(会話は `outputs/agent/` にあり、そのまま使える)。
-- 設定: エージェントの設定ファイル(`outputs/agent/config.toml`)は管理役が起動のたびに書く。直すなら `studio.local.toml` の `[agent]`: `provider`(`"studio"` = 同梱 LLM を共有 / `"openai"` = 自分の LLM。`base_url` / `model` / `api_key_file`)、`tools`(`auto` = 26B A4B なら全部、縮退なら 24 個 / `full` / `core`)、`thinking`、`vision_trust`、`stream`、`context_tokens`、`auto_approve`。
+- 設定: エージェントの設定ファイル(`outputs/agent/config.toml`)は管理役が起動のたびに書く。直すなら `studio.local.toml` の `[agent]`: `provider`(`"studio"` = 同梱 LLM を共有 / `"openai"` = 自分の LLM。`base_url` / `model` / `api_key_file`)、`tools`(`auto` = 26B A4B なら全部、縮退なら 26 個 / `full` / `core`)、`thinking`、`vision_trust`、`stream`、`context_tokens`、`auto_approve`。
 - 使い方: 管理役を起動すると、エージェントも一緒に起動する(エンジンの欄に「YUZU Creator Agent」)。画面右上の **エージェント** で新しいタブ(http://127.0.0.1:8710)が開く。
 - LLM: 既定では管理役の同梱 LLM(`[llm]`)を共有する(`provider = "studio"`。エージェントが使うたびに管理役が LLM を起動する)。**エージェントの基準の LLM は Gemma 4 26B A4B**(思考つき。エキスパートを RAM に置くので VRAM 8GB 級でも動く)。setup はエージェントを入れるときに RAM と VRAM から勧める(RAM 30GB 以上 → 26B A4B、VRAM 8GB 級以上かつ RAM 23GB 以上 → 12B、それ以外 → E4B)。
-  RAM 30GB 未満の PC では、エージェントは **Gemma 4 E4B(または 12B)で縮退して動く**: LLM に出すツールを制作に要る 24 個に絞り(`[agent] tools = auto`。43 個だと E4B は本文に書くだけで呼ばない)、画像の判定は「参考」扱い、単発の画像は自動確認しない、品質確認の記録は粗い(8 シーン中 4 つ)。それでも一連の制作(素材解析 → 本制作 → 完了後の品質確認 → シーン単位のやり直し → 再確認)は通る(2026-12-03 実測、RAM 16GB)。縮退であることは、エージェントの左下(「判定は参考」)で分かる。
+  縮退(E4B / 12B)では、複数の手順を一度に頼む依頼(「この動画の続きを作って」= 最後のコマを画像に → その画像から生成)は組み立てられないことがある。**1 手ずつ頼む**(「この動画の最後のコマを画像にして」→「この画像から続きを作って」)と通る。組み立てられないときはエージェントが「1 手ずつ頼んでください」と答える。言い方ごとの特別扱いは入れない方針(入れると作者以外が扱えなくなる)。終わった仕事が会話に残っていると、次の別の依頼を「もう済んだ」と取り違えることもあるので、**別の作業は新しい会話で**(仕事が終わると一度だけ札で案内。入力欄の「新しい会話で送る」で文を持ち越せる)。
+  RAM 30GB 未満の PC では、エージェントは **Gemma 4 E4B(または 12B)で縮退して動く**: LLM に出すツールを制作に要る 26 個に絞り(`[agent] tools = auto`。43 個だと E4B は本文に書くだけで呼ばない)、画像の判定は「参考」扱い、単発の画像は自動確認しない、品質確認の記録は粗い(8 シーン中 4 つ)。それでも一連の制作(素材解析 → 本制作 → 完了後の品質確認 → シーン単位のやり直し → 再確認)は通る(2026-12-03 実測、RAM 16GB)。縮退であることは、エージェントの左下(「判定は参考」)で分かる。
   自分の LLM(別の llama-server、外部の OpenAI 互換 API)を使うなら、`studio.local.toml` の `[agent]` に `provider = "openai"` と接続先を書く。
   品質確認には画像入力の効くモデルが要る。手元の検証では Gemma 4 26B A4B(IQ3_S、VRAM 8GB 級、思考 ON)で実用になった(`creator_agent/docs/`)。
-- Studio との境界: エージェントは Studio を **MCP のツール(`agent/server.py`、29 個)だけ** で操作する(v2.5.1)。外部の AI(Claude Code など)に見せているのと同じ口で、内蔵エージェントだけが使える抜け道は無い。管理役の HTTP に直接行くのは同梱 LLM を起こす `POST /api/llm/ensure` の 1 本だけ(LLM の口で、Studio の操作ではない)。ブラウザからの添付も、いちど `outputs/agent/inbox/` に置いてから MCP の `upload_media` で Studio に渡す。
+- Studio との境界: エージェントは Studio を **MCP のツール(`agent/server.py`、31 個)だけ** で操作する(v2.5.1)。外部の AI(Claude Code など)に見せているのと同じ口で、内蔵エージェントだけが使える抜け道は無い。管理役の HTTP に直接行くのは同梱 LLM を起こす `POST /api/llm/ensure` の 1 本だけ(LLM の口で、Studio の操作ではない)。ブラウザからの添付も、いちど `outputs/agent/inbox/` に置いてから MCP の `upload_media` で Studio に渡す。
 - 制作メモは **記録** と **要約(LLM)** に分かれる(v2.5.1)。記録は事実からコードが書く: 段階(企画 → 試作 → 本制作 → 確認 → 部分修正)、ユーザーの依頼の原文(直近 8 件)、添付した素材、前回の問題。要約は LLM が `update_production` で書く: 目的・世界観・人物・設定・決定・避けること・次の作業。LLM は記録の鍵を書けない(黙って捨てる)。要約が外れていても、記録を見れば何を頼んだかは分かる。
+- ギャラリーの素材を指すには、言葉(「最新の画像」「さっきの桜の木」)か素材 ID のほか、画面の素材カードのファイル名を右クリックしてコピーしたリンク(`/media/…`)を本文に貼ってもよい(v2.5.8)。エージェントが Studio の素材 ID に読み替えて LLM に渡す(「リンクを素材に読み替えました」の札が出る)。
 - 会話とプレビューは `outputs/agent/` に残る。ポートは `[components.agent] port`(既定 8710)。
 
 ### 顔照合(任意の道具)

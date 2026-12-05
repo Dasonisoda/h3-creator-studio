@@ -22,7 +22,7 @@ class Config:
     retry_max_tokens: int = 16384
     min_free_gib: float = 5
     provider: str = "openai"      # "openai" = [llm] の base_url / model を使う。"studio" = YUZU Creator Studio の同梱 LLM(POST <studio url>/api/llm/ensure で口を得る)
-    tools: str = "full"           # "full" = 全ツール(43)。"core" = 制作に要る 24 個だけ(小さい LLM 向け。実測の目安は 10〜15 個、並列は 3 つまで)
+    tools: str = "full"           # "full" = 全ツール(43)。"core" = 制作に要る 26 個だけ(小さい LLM 向け。実測の目安は 10〜15 個、並列は 3 つまで)
     context_tokens: int = 0       # LLM の文脈長(トークン)。0 = 大きい(履歴は 65000 文字まで)。provider = "studio" では studio が返す値を使う
     thinking: str = "auto"        # "auto" = provider "studio" なら要求ごとに思考を ON(chat_template_kwargs.enable_thinking)、"openai" なら触らない。"on" / "off" で固定
     stream: bool = True           # 返事を流れて出す(stream)。対応しない接続先は自動で stream なしに戻る。false で常に stream なし

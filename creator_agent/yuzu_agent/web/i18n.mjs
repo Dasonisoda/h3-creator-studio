@@ -24,7 +24,8 @@ export function L(ja, en) { return lang === 'en' ? en : ja; }
 const EN = {
   // 状態・見出し
   '待機中': 'Idle', '考えています…': 'Thinking…', 'MCPを実行中…': 'Running tools…', '承認をお待ちしています': 'Waiting for your approval',
-  '何をつくりましょう？': 'What shall we make?', '新しい会話': 'New chat',
+  '何をつくりましょう？': 'What shall we make?', '新しい会話': 'New chat', '新しい会話で送る': 'Send in a new chat',
+  '小さい LLM(縮退)では、終わった仕事が会話に残っていると、次の別の依頼を「もう済んだ」と取り違えることがあります。別の作業は新しい会話で頼むと確実です(入力欄の「新しい会話で送る」で、書いた文をそのまま持ち越せます)。': 'With a small LLM (degraded), finished work left in the chat can make it treat the next, different request as "already done". A different task is safest in a new chat ("Send in a new chat" next to the input box carries your text over).',
   '＋ 新しい会話': '＋ New chat', '会話一覧': 'Chats', '接続情報を取得中…': 'Checking the connection…', 'LLM 接続を確認': 'Check LLM connection',
   'localhost専用 · APIキーはサーバー側のみで使用': 'localhost only · API keys stay on the server',
   '自動確認': 'Auto review', '標準': 'Standard', 'すべて': 'All', 'しない': 'Off', 'おまかせ': 'Auto-run',

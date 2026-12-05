@@ -91,7 +91,9 @@ def test_review_mode_gates_automatic_reviews(config):
     done = {'objects':[{'job_id':'job-1','status':'completed'}],'assets':[{'url':'/media/x','mime':'image/png','name':'x.png'}],'text':'done'}
     queued = lambda: store.db.execute('SELECT count(*) FROM reviews').fetchone()[0]
     agent.queue_review(job, done)
-    assert queued() == 0 and '自動では確認していません' in store.snapshot(chat)['events'][-1]['text']
+    texts = [e['text'] for e in store.snapshot(chat)['events'] if e['kind'] == 'notice']
+    assert queued() == 0 and any('自動では確認していません' in t for t in texts)
+    assert sum('新しい会話で頼むと確実' in t for t in texts) == 1          # 縮退の案内は 1 回だけ
     store.set_review_mode(chat,'on'); agent.queue_review(job, done)
     assert queued() == 1
     store.set_review_mode(chat,'off')

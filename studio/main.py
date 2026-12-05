@@ -1184,6 +1184,19 @@ async def api_edit_create(body: EditCreateIn):
         return _edit_public(app.state.edit.create(body.name, body.state))
 
 
+class EditJoinIn(BaseModel):
+    ids: list = []                 # つなぐ動画の生成物 ID(順に、2 つ以上)
+    name: str = ""
+
+
+@app.post("/api/edit/join", status_code=202)
+async def api_edit_join(body: EditJoinIn):
+    """ギャラリーの動画を順に全長でつないで、そのまま書き出す(編集プロジェクトを作って export まで)。書き出しのジョブつきの編集の公開形。
+    細かい編集(切り出し・字幕・音量)は編集タブか /api/edit の state で。"""
+    with _edit_errors():
+        return _edit_public(app.state.edit.join(body.ids, body.name))
+
+
 @app.post("/api/edit/probe")
 def api_edit_probe(body: EditProbeIn):
     """生成物の種類・長さ・寸法(画面が、ドロップした素材の長さを知る用)。"""
@@ -1483,6 +1496,19 @@ def api_gallery_delete(output_id: str):
     if res["missing"]:
         raise HTTPException(404, "その生成物は見つかりません")
     return {"ok": True}
+
+
+class GalleryFrameIn(BaseModel):
+    t: Optional[float] = None        # 秒。無ければ最後のコマ
+
+
+@app.post("/api/gallery/{output_id}/frame")
+async def api_gallery_frame(output_id: str, body: Optional[GalleryFrameIn] = None):
+    """ギャラリーの動画のコマ(t 秒。無ければ最後のコマ)を元の解像度の PNG に抜き出してギャラリーに載せる(同期)。画像ならその行。
+    編集タブの「画像にする」と同じ処理で、「この動画の続き」(最後のコマ → 動画生成の最初のコマ)を画面・MCP の両方から同じ手順でできる。"""
+    t = body.t if body else None
+    with _edit_errors():
+        return _public(await asyncio.to_thread(app.state.edit.frame_of, output_id, t))
 
 
 class GalleryUpscaleIn(BaseModel):

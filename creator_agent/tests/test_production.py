@@ -193,3 +193,38 @@ async def test_mcp_json_joins_fastmcp_list_blocks(config):
     assert (await agent.production.media_file('c')).name == 'c.png'
     assert await agent.production.media_file('zzz') is None
     store.db.close()
+
+
+async def test_pasted_media_link_is_resolved_to_the_studio_media_id(config):
+    """画面の素材カードのリンク(/media/<id>)を本文に貼ると、Studio の素材 ID に読み替えて LLM に渡す(2026-12-05)。"""
+    agent,store,mcp,llm,chat = setup(config)
+    path = str(config.studio_root/'outputs'/'image'/'abc.png')
+    store.execute("INSERT INTO assets VALUES (?,?,?)", ('a'*32, path, 'image/png'))
+    async def call(name,args):
+        assert name == 'list_media'
+        return {'content':[{'type':'text','text':json.dumps(r)} for r in ({'id':'m0','kind':'audio','file':'/x/song.mp3'},{'id':'m1','kind':'image','file':path})]}
+    mcp.call = call
+    agent.submit(chat, 'http://127.0.0.1:8710/media/' + 'a'*32 + ' この画像で縦の動画を作って')
+    await agent.tasks[chat]
+    joined = '\n'.join(m['content'] for m in llm.requests[0] if isinstance(m.get('content'), str))
+    assert '素材 ID m1(abc.png、image)' in joined
+    assert any(e['kind']=='notice' and 'm1' in e['data']['text'] for e in [{'kind':x['kind'],'data':x.get('data',x)} for x in store.snapshot(chat)['events']])
+    store.db.close()
+
+
+async def test_video_link_note_names_the_tools_without_acting(config):
+    """動画のリンクを貼ったら、使える道具(extract_frame → first_image_id)を示すだけで、先回りして抜き出さない(2026-12-05 の方針)。"""
+    agent,store,mcp,llm,chat = setup(config)
+    path = str(config.studio_root/'outputs'/'video'/'walk.mp4')
+    store.execute("INSERT INTO assets VALUES (?,?,?)", ('b'*32, path, 'video/mp4'))
+    calls=[]
+    async def call(name,args):
+        calls.append(name)
+        return {'content':[{'type':'text','text':json.dumps({'id':'v1','kind':'video','file':path,'prompt':'A person walks'})}]}
+    mcp.call = call
+    agent.submit(chat, 'http://127.0.0.1:8710/media/' + 'b'*32 + ' この動画の続きを作って')
+    await agent.tasks[chat]
+    assert calls == ['list_media']
+    joined = '\n'.join(m['content'] for m in llm.requests[0] if isinstance(m.get('content'), str))
+    assert 'extract_frame(media_id=v1)' in joined and 'first_image_id' in joined
+    store.db.close()

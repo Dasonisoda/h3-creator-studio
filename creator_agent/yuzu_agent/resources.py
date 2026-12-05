@@ -6,7 +6,7 @@ import shutil
 GIB = 1024 ** 3
 WRITES_MEDIA = {'generate_image', 'generate_video', 'generate_music', 'generate_speech',
     'generate_trial', 'create_music_video', 'create_short_video', 'retry_scene',
-    'recover_project', 'select_scene_take', 'export_edit', 'finish_video', 'upscale_media',
+    'recover_project', 'select_scene_take', 'export_edit', 'finish_video', 'upscale_media', 'join_videos',
     'control_project'}
 
 

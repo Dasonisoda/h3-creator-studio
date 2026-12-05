@@ -93,6 +93,8 @@ If `mcp` is not installed, the server stops and the agent's MCP log shows the co
 | `control_project` | Pause, resume, cancel or reassemble |
 | `check_character` | Compares the reference person image with frames of each scene by face embeddings (insightface): per scene sim_max and same / different / uncertain / no_face / no_reference_face. Base identity judgements on this, not on eyesight. Needs `setup --only facecheck` |
 | `describe_image` | Describes a gallery image as a music-video character (appearance, clothing, art style, sure facts) with the bundled LLM |
+| `extract_frame` | Saves one frame of a gallery video (at t seconds, or the last frame) as a gallery image. To continue a video: last frame → `generate_video` (fl2va) |
+| `join_videos` | Joins two or more gallery videos end to end into one (the edit tab's processing; returns the export job) |
 | `upscale_media` | Upscales a finished image or video 2x / 4x (returns the job) |
 | `create_edit` / `get_edit` / `export_edit` | Low-level: create, show and render a simple edit (clip order + audio) from the edit tab; used by the bundled creator agent's finishing step |
 

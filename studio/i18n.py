@@ -394,6 +394,13 @@ EN = {
     "{}が見つかりません(ギャラリーから削除されたかもしれません)": "{0} was not found (it may have been deleted from the Gallery)",
     "{}には{}を使ってください": "Use {1} for {0}",
     "{}のファイルが見つかりません(削除されたかもしれません)": "The {0} file was not found (it may have been deleted)",
+    "コマを抜き出せるのは動画だけです": "Frames can be extracted from videos only",
+    "つなぐ動画の ID を 2 つ以上、順に指定してください": "Give two or more video ids, in order",
+    "{} 番目の動画が見つかりません(ギャラリーから削除されたかもしれません)": "Video {0} was not found (it may have been deleted from the Gallery)",
+    "{} 番目はつなげる動画ではありません({})": "Item {0} is not a video that can be joined ({1})",
+    "{} 番目の動画の長さが分かりません": "The length of video {0} is unknown",
+    "動画のファイルが見つかりません(削除されたかもしれません)": "The video file was not found (it may have been deleted)",
+    "秒は 0 以上で指定してください": "Seconds must be 0 or more",
     "曲": "the song",
     "画角が手動入力のときは、{}を数字で指定してください(256〜{}、32 の倍数)":
         "With a custom aspect, {0} must be a number (256–{1}, a multiple of 32)",

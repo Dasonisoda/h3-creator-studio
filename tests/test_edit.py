@@ -453,6 +453,39 @@ class EditManagerTest(EditBase):
         self.assertEqual((mid["params"]["source_id"], end["params"]["source_id"], edge["params"]["source_id"]), (self.v1["id"], self.v2["id"], self.v1["id"]))
         self.assertEqual(end["params"]["source_s"], round(5 - 1 / 24, 3))
 
+    def test_join_builds_full_length_clips_and_exports(self):
+        """2 本以上の動画 ID を順につないで書き出す(結合だけの口。2026-12-05)。"""
+        out = self.mgr.join([self.v1["id"], self.v2["id"]], "つなぐ")
+        self.assertEqual([(c["id"], c["in"], c["out"]) for c in out["state"]["clips"]], [(self.v1["id"], 0.0, 10.0), (self.v2["id"], 0.0, 8.0)])
+        self.assertEqual((out["state"]["width"], out["state"]["height"]), (1280, 720))       # 先頭の動画の寸法
+        self.assertEqual(out["job"]["kind"], "edit.export")
+        for bad, word in (([self.v1["id"]], "2 つ以上"), ([self.v1["id"], self.img["id"]], "2 番目はつなげる動画ではありません"), ([self.v1["id"], "nope"], "見つかりません")):
+            with self.assertRaises(ValueError) as cm:
+                self.mgr.join(bad)
+            self.assertIn(word, str(cm.exception))
+
+    def test_frame_of_takes_the_last_frame_of_a_gallery_video(self):
+        """ギャラリーの動画から直接(編集プロジェクト無しで)コマを画像にする(2026-12-05: 「この動画の続き」を MCP からも画面と同じ手順で)。"""
+        seen = []
+
+        def fake_run(argv, dst, what):
+            seen.append(float(argv[argv.index("-ss") + 1]))
+            Path(dst).parent.mkdir(parents=True, exist_ok=True)
+            Path(dst).write_bytes(png_bytes())
+            return dst
+        with mock.patch.object(mv_audio, "_ffmpeg", return_value="ffmpeg"), mock.patch.object(mv_audio, "_run_ffmpeg", side_effect=fake_run):
+            last = self.mgr.frame_of(self.v1["id"])                    # 最後のコマ(10 秒 - 1 コマ)
+            mid = self.mgr.frame_of(self.v1["id"], 2.5)
+            over = self.mgr.frame_of(self.v1["id"], 99)                # 終わりを超えたら最後のコマ
+        self.assertEqual(seen, [round(10 - 1 / 24, 3), 2.5, round(10 - 1 / 24, 3)])
+        self.assertEqual((last["kind"], last["tab"], last["params"]["source_id"], last["params"]["frame"]), ("image", "video", self.v1["id"], True))
+        self.assertEqual(mid["params"]["source_s"], 2.5)
+        self.assertEqual(self.mgr.frame_of(self.img["id"])["id"], self.img["id"])      # 画像はそのまま
+        with self.assertRaises(ValueError):
+            self.mgr.frame_of(self.song["id"])
+        with self.assertRaises(LookupError):
+            self.mgr.frame_of("nope")
+
     def test_probe(self):
         self.assertEqual(self.mgr.probe(self.v1["id"]), {"kind": "video", "length_s": 10.0, "width": 1280, "height": 720, "filename": "v1.mp4", "thumb_url": None})
         img = self.mgr.probe(self.img["id"])

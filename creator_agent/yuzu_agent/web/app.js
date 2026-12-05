@@ -3,7 +3,7 @@ import {chatTitles} from './chat-heading.mjs';
 import {t, L, lang, setLang, translateStatic} from './i18n.mjs';
 translateStatic();
 const $ = (s) => document.querySelector(s);
-const state = {chat: null, lastSeq: 0, busy: false, approvalKey: '', watchKey: '', chatsKey: '', fetching: false};
+const state = {chat: null, lastSeq: 0, busy: false, approvalKey: '', watchKey: '', chatsKey: '', fetching: false, finished: []};
 const drafts = new Map();
 let uploading = false;
 function draft(chat = state.chat) { if (!drafts.has(chat)) drafts.set(chat, []); return drafts.get(chat); }
@@ -129,6 +129,7 @@ function renderEvent(e) {
     // 進捗監視(自動)と preview_scenes・get_project(コマのシート)は畳んだ結果の中に。get_job は LLM が「最新の動画を見せて」で呼ぶので表に出す(2026-12-05)
     if (['get_project','preview_scenes','進捗監視'].includes(e.name)) details.append(grid);
     else article.append(grid);
+    if (e.kind === 'tool_result' && e.name === '進捗監視') for (const a of finishedFor(e)) article.append(finishedCard(a));   // 完成品は流れの中に
   } else article.append(el('div', 'prose', e.text));
   const finished = $('#finished');
   if (finished) $('#timeline').insertBefore(article,$('#take-comparisons') || finished);
@@ -284,6 +285,7 @@ async function refresh() {
   if (document.activeElement !== $('#review-mode')) $('#review-mode').value = chat.review || 'auto';
   state.busy = chat.status !== 'idle'; $('#send').disabled = state.busy || uploading; $('#stop').hidden = !state.busy;
   if (chat.events.length && $('#empty')) $('#empty').remove();
+  state.finished = chat.finished || [];
   let added = false;
   const nearBottom = $('#timeline').scrollHeight - $('#timeline').scrollTop - $('#timeline').clientHeight < 180;
   for (const e of chat.events) if (e.seq > state.lastSeq) { if (e.kind === 'assistant') removeDraft(); renderEvent(e); state.lastSeq = e.seq; added = true; }
@@ -344,34 +346,16 @@ function renderComparisons(chat) {
     section.append(grid);
   }
 }
-let latestFinished = null;    // [chat.id, 最新の完成品の url]。新しい完成品が増えたときだけ、そこへスクロールして目立たせる
-function renderFinished(chat) {
-  const waiting = (chat.watches || []).some(w => w.active);
-  const key = JSON.stringify([chat.id,chat.finished,waiting]);
-  if ($('#finished') && key === finishedKey) return;
-  finishedKey = key;
-  let section = $('#finished');
-  if (!section) { section = el('section','finished'); section.id='finished'; section.setAttribute('aria-label',t('完成品')); $('#timeline').append(section); }
-  section.replaceChildren();
-  const items = chat.finished || [];
-  $('#jump-finished').hidden = !items.length;
-  section.hidden = !items.length;
-  section.classList.toggle('stale', waiting);
-  if (!items.length) { latestFinished = [chat.id, null]; return; }
-  const latest = items[0]?.url || null;
-  const isNew = latestFinished && latestFinished[0] === chat.id && latestFinished[1] !== latest;     // 同じ会話で、最新が入れ替わった
-  latestFinished = [chat.id, latest];
-  section.append(el('div','eyebrow','FINISHED OUTPUTS'),el('h2','', waiting ? '前回までの完成品(新しい生成を待っています…)' : '完成品'));
-  section.append(el('p','small','生成・結合が完了した原本です。品質検査の結果とは別に表示しています。'));
-  for (const [index,a] of items.entries()) {
-    if (!a.url.startsWith('/media/')) continue;
+// 完成品のカード(会話の流れの中、完了の知らせの位置に出す。2026-12-05: 画面の下に固定していたが、会話がその上に積み上がって戸惑う、
+// Claude Code や Codex のように流れの中に出してスクロールさせる、という指摘で変更)
+function finishedCard(a) {
     const card = el('article','finished-card');
     const type = a.mime.startsWith('video/') ? 'video' : a.mime.startsWith('audio/') ? 'audio' : 'img';
     const player = el(type);
     player.src = a.url + (type === 'video' ? '#t=0.1' : '');     // 先頭のコマを描く(metadata だけだと黒いことがある)
     if (type === 'img') { player.alt = a.title; player.loading='lazy'; }
     else { player.controls=true; player.preload='metadata'; }
-    card.append(raw('h3','', (index===0 ? t('最新 · ') : '') + t(a.assembled ? '完成動画' : type==='video' ? '生成動画' : type==='audio' ? '生成音楽' : '生成画像')),player);
+    card.append(raw('h3','', t(a.assembled ? '完成動画' : type==='video' ? '生成動画' : type==='audio' ? '生成音楽' : '生成画像')),player);
     const links = el('div','finished-links');
     const open = el('a','','原本を開く'); open.href=a.url; open.target='_blank'; open.rel='noopener';
     const download = el('a','','ダウンロード'); download.href=a.url; download.download=a.name;
@@ -391,10 +375,16 @@ function renderFinished(chat) {
     }
     card.append(links,raw('div','small',a.title));
     if (a.prompt) card.append(raw('div','small finished-prompt',L('指示: ', 'Prompt: ') + (a.prompt.length > 160 ? a.prompt.slice(0,160) + '…' : a.prompt)));
-    if (index === 0 && isNew) card.classList.add('flash');
-    section.append(card);
-  }
-  if (isNew) requestAnimationFrame(() => section.scrollIntoView({behavior:'smooth', block:'start'}));
+    return card;
+}
+// 進捗監視の結果(完了)に対応する完成品。url で突き合わせる
+function finishedFor(e) {
+  const urls = new Set((e.assets || []).map(a => a.url));
+  return (state.finished || []).filter(a => urls.has(a.url));
+}
+function renderFinished(chat) {
+  $('#jump-finished').hidden = true;
+  $('#finished')?.remove();
 }
 let productionKey = '';
 $('#jump-finished').onclick = () => $('#finished')?.scrollIntoView({behavior:'smooth',block:'start'});
@@ -454,6 +444,8 @@ function renderProduction(chat) {
   }
 }
 $('#new-chat').onclick = act(async () => { const c = await post('/chats'); await selectChat(c.id); await renderChats(); $('#message').focus(); });
+// 書いた文を持ったまま新しい会話へ(縮退で、終わった仕事に引きずられるのを避ける。送るのはユーザー)
+$('#new-chat-send').onclick = act(async () => { const text = $('#message').value; const c = await post('/chats'); await selectChat(c.id); await renderChats(); $('#message').value = text; $('#message').focus(); });
 $('#composer').onsubmit = act(async (e) => { e.preventDefault(); askNotifyPermission(); const chat = state.chat; const attachments = [...draft(chat)]; const text = $('#message').value.trim() || (attachments.length ? t('添付した素材を使いたいです。用途を相談させてください。') : ''); if (!text || state.busy || uploading) return; $('#send').disabled = true; await post(`/chats/${chat}/messages`, {text, lang, attachment_ids: attachments.map(a => a.attachment_id)}); drafts.set(chat, []); if (state.chat === chat) { $('#message').value = ''; renderAttachments(); } await refresh(); await renderChats(); });
 $('#attach').onclick = () => $('#files').click();
 $('#files').onchange = act(() => uploadFiles([...$('#files').files]));

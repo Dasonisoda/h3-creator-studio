@@ -78,7 +78,7 @@ def tool_summary(name, args, brief):
         'listen_song':'曲を解析して制作案に反映','enhance_prompt':'制作プロンプトを整える',
         'describe_character':'人物の特徴をStudioで解析','prepare_edit':'素材を編集用に並べる',
         'analyze_materials':'人物・曲をまとめて解析して制作案を準備',
-        'export_edit':'編集した動画を書き出す','upscale_media':'採用素材を拡大',
+        'export_edit':'編集した動画を書き出す','upscale_media':'採用素材を拡大','join_videos':'動画を順につないで 1 本に',
         'delete_media':'素材を永久削除','select_scene_take':'採用テイクを切り替える'}
     labels['recover_project']='失敗したシーンだけを復旧'
     labels['finish_video']='字幕・縦横比を整えて書き出す'

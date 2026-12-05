@@ -93,6 +93,8 @@ Windows(PowerShell):
 | `control_project` | 一時停止・再開・中止・結合し直す |
 | `check_character` | 参照人物画像と各シーンのコマの顔を、顔の埋め込み(insightface)で照合する。シーンごとに sim_max と same / different / uncertain / no_face / no_reference_face。人物の同一性はこれを根拠に(エージェントの目は当てにならない)。`setup --only facecheck` が要る |
 | `describe_image` | ギャラリーの画像を MV の人物として説明する(外見・衣装・画風と、確かな事実)。管理役の同梱 LLM が見る |
+| `extract_frame` | ギャラリーの動画の 1 コマ(秒指定。無ければ最後)を画像としてギャラリーに載せる。「この動画の続き」= 最後のコマ → `generate_video`(fl2va) |
+| `join_videos` | ギャラリーの動画 2 本以上を順につないで 1 本にする(編集タブの処理。書き出しのジョブを返す) |
 | `upscale_media` | 完成した画像・動画を 2 倍 / 4 倍に拡大する(ジョブを返す) |
 | `create_edit` / `get_edit` / `export_edit` | 低水準: 編集タブの簡単な編集(クリップの並びと音)を作る・見る・1 本に書き出す。内蔵の制作エージェントの仕上げが使う |
 

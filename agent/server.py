@@ -498,7 +498,8 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
                          reference_ids: Optional[list[str]] = None, first_image_id: Optional[str] = None,
                          last_image_id: Optional[str] = None, vocal_lock: bool = False, seed: Optional[int] = None,
                          style: str = "none", wait: bool = True, timeout_s: int = 1800) -> list[Union[str, Image]]:
-    """Make one 5-15 second clip with sound with MiniMax-H3 (for a whole song use create_music_video). mode:
+    """Make one 5-15 second clip with sound with MiniMax-H3 (for a whole song use create_music_video). To continue an existing
+    video, first extract_frame(its id) and use that image as first_image_id (mode becomes "fl2va" automatically). mode:
     "t2va" from text; "fl2va" from a first and/or last frame (first_image_id / last_image_id, gallery image ids);
     "ref2va" from references (reference_ids: gallery images, videos and audio, up to 9 / 3 / 3; in the prompt write
     <Picture 1>, <Video 1>, <Audio 1> ... numbered per kind in the order given). vocal_lock (ref2va with audio) keeps that
@@ -510,6 +511,12 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
     mode = str(mode or "").strip().lower()
     if mode not in VIDEO_MODES:
         raise StudioError(f"mode must be one of {list(VIDEO_MODES)}")
+    # 2026-12-05: E4B が first_image_id を渡しながら mode を省いた(既定 t2va)ので、抜き出した最後のコマが使われない動画ができた。
+    # 引数から mode を導く: 最初・最後のコマがあれば fl2va、参照があれば ref2va(t2va にそれらを渡す意味は無い)
+    if mode == "t2va" and (first_image_id or last_image_id):
+        mode = "fl2va"
+    elif mode == "t2va" and reference_ids:
+        mode = "ref2va"
     params: dict = {"prompt": prompt, "seconds": seconds, "style": style}
     # 2026-12-04: 画角を指定しないと正方形(768x768)になり、横長の最初のコマが縦に伸びた。2026-12-05: 参照画像の寸法をそのまま渡すと遅すぎる。
     # 画像の縦横比と GPU の VRAM から寸法を決め、大きすぎる指定は縮める
@@ -547,11 +554,28 @@ async def describe_image(image_id: str) -> dict:
     return {"text": r.get("text"), "facts": r.get("facts")}
 
 
+async def extract_frame(media_id: str, t: Optional[float] = None) -> dict:
+    """Save one frame of a gallery video as a new gallery image and return its record (use the id in other tools). t: seconds
+    into the video; omit for the last frame. This is how to CONTINUE a video: extract_frame(video id) for its last frame, then
+    generate_video mode "fl2va" with first_image_id=<that image id> and the same prompt (plus what happens next). Cheap (no GPU)."""
+    body = {"t": float(t)} if t is not None else {}
+    return media_view(await client.call("POST", f"/api/gallery/{media_id}/frame", json=body, timeout=60.0))
+
+
 async def upscale_media(media_id: str, scale: int = 2, method: str = "auto") -> dict:
     """Upscale a finished image or video in the gallery (scale 2 or 4; method "auto" picks the installed upscaler). Returns the
     job (JSON); follow it with get_job. The result is added to the gallery as a new item."""
     r = await client.call("POST", f"/api/gallery/{media_id}/upscale", json={"scale": int(scale), "method": method}, timeout=120.0)
     return {**job_view(r), "job_id": r.get("id") or r.get("job_id"), "status": r.get("status") or "queued"}
+
+
+async def join_videos(media_ids: list[str], name: str = "") -> dict:
+    """Join two or more gallery videos end to end, in the given order, into one new video (the studio's edit tab does the work:
+    original sound kept, size follows the first video). Returns the export job: follow it with get_job; the finished video
+    appears in the gallery. For trimming, subtitles or volume use the edit tab or create_edit."""
+    r = await client.call("POST", "/api/edit/join", json={"ids": list(media_ids or []), "name": name}, timeout=120.0)
+    job = r.get("job") or {}
+    return {"edit_id": r.get("id"), "job_id": job.get("id"), "status": job.get("status"), "clips": len((r.get("state") or {}).get("clips") or [])}
 
 
 async def create_edit(name: str, state: dict) -> dict:
@@ -801,7 +825,7 @@ async def check_character(project_id: str, kind: str = "mv", scenes: Optional[li
 
 
 TOOLS = (studio_status, list_media, upload_media, delete_media, enhance_prompt, generate_image, generate_video, generate_music,
-         list_speakers, generate_speech, get_job, cancel_job, listen_song, describe_image, upscale_media, create_edit, get_edit, export_edit,
+         list_speakers, generate_speech, get_job, cancel_job, listen_song, describe_image, extract_frame, join_videos, upscale_media, create_edit, get_edit, export_edit,
          create_music_video, create_short_video, list_projects, get_project, wait_for_project, preview_scenes, retry_scene,
          list_scene_takes, select_scene_take, control_project, check_character)
 

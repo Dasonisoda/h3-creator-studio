@@ -201,15 +201,53 @@ class EditManager:
         # 何も抜けない(ffmpeg は終了コード 0 で、ファイルを書かない)。最後のコマの頭(out - 1 コマ。in より前には戻さない)までに収める
         clip, fps = src["clip"], float(proj["state"].get("fps") or editclip.DEFAULT_FPS)
         at = round(min(float(src["source_s"]), max(float(clip["in"]), float(clip["out"]) - 1.0 / fps)), 3)
-        dst = Path(self.outputs_dir) / "image" / f"frame_{pid}_{uuid.uuid4().hex[:8]}.png"
-        try:
-            exe = mv_audio._ffmpeg()
-            mv_audio._run_ffmpeg([exe, "-y", "-v", "error", "-ss", f"{at:.3f}", "-i", str(path), "-frames:v", "1", "-f", "image2",
-                                  str(mv_audio._part(dst))], dst, "コマの抜き出し")
-        except mv_audio.MvAudioError as e:
-            raise ValueError(e.message) from e
-        name = f"{Path(rec.get('filename') or 'clip').stem}_{at:.2f}s.png"
-        return self.ledger.add_output("image", dst, "edit", None, name, {"source_id": rec["id"], "source_s": at, "project_id": pid, "frame": True})
+        return frame_to_gallery(self.ledger, self.outputs_dir, rec, path, at, "edit", f"frame_{pid}", {"project_id": pid})
+
+    def join(self, ids: list, name: str = "") -> dict:
+        """ギャラリーの動画を順に全長でつないで、そのまま書き出す(2026-12-05: 結合はよく使うので、編集の状態を組み立てずに 1 回で。
+        中身は create + export と同じ。音声は元のまま、寸法は先頭の動画)。書き出しのジョブつきの view を返す。"""
+        if not isinstance(ids, list) or len(ids) < 2:
+            raise ValueError("つなぐ動画の ID を 2 つ以上、順に指定してください")
+        clips = []
+        for i, oid in enumerate(ids):
+            rec = self.ledger.get_output(str(oid or "").strip())
+            if rec is None:
+                raise ValueError(f"{i + 1} 番目の動画が見つかりません(ギャラリーから削除されたかもしれません)")
+            if rec["kind"] != "video":
+                raise ValueError(f"{i + 1} 番目はつなげる動画ではありません({rec['kind']})")
+            length = float(rec.get("duration_s") or 0.0)
+            if length <= 0:
+                raise ValueError(f"{i + 1} 番目の動画の長さが分かりません")
+            clips.append({"id": rec["id"], "kind": "video", "in": 0.0, "out": length})
+        state = {**editclip.empty_state(), "clips": clips}
+        pid = self.create(name or "結合", state)["id"]
+        return self.export(pid)
+
+    def frame_of(self, media_id: str, t: float = None) -> dict:
+        """ギャラリーの動画 1 本のコマを画像としてギャラリーに載せる(編集プロジェクト無しで。2026-12-05: 「この動画の続き」を
+        画面と同じ手順(最後のコマを画像に → fl2va)で MCP からもできるように)。t が None なら最後のコマ。画像ならその行をそのまま返す。"""
+        from . import mv_audio
+        rec = self.ledger.get_output(media_id)
+        if rec is None:
+            raise LookupError("その生成物は見つかりません(ギャラリーから削除されたかもしれません)")
+        if rec["kind"] == "image":
+            return rec
+        if rec["kind"] != "video":
+            raise ValueError("コマを抜き出せるのは動画だけです")
+        path = self.ledger.abs_path(rec["path"])
+        if not path.is_file():
+            raise ValueError("動画のファイルが見つかりません(削除されたかもしれません)")
+        fps = float(rec.get("fps") or editclip.DEFAULT_FPS)
+        length = float(rec.get("duration_s") or 0.0)
+        last = max(0.0, length - 1.0 / fps)          # 最後のコマの頭(終わりちょうどを指すと何も抜けない)
+        if t is None:
+            at = last
+        else:
+            t = float(t)
+            if t != t or t < 0:
+                raise ValueError("秒は 0 以上で指定してください")
+            at = min(t, last)
+        return frame_to_gallery(self.ledger, self.outputs_dir, rec, path, round(at, 3), "video", "frame", {})
 
     def _get(self, pid: str) -> dict:
         proj = self.ledger.get_edit_project(pid)
@@ -307,3 +345,18 @@ class EditManager:
         if len(name) > NAME_MAX:
             raise ValueError(f"名前は {NAME_MAX} 文字までです")
         return name
+
+
+def frame_to_gallery(ledger, outputs_dir, rec: dict, path: Path, at: float, tab: str, stem: str, extra: dict) -> dict:
+    """動画 rec の at 秒のコマを、元の解像度の PNG に抜き出してギャラリー(画像)に載せ、その台帳の行を返す(編集の「画像にする」と
+    ギャラリーの /frame が共有)。params に source_id / source_s / frame を残す。"""
+    from . import mv_audio
+    dst = Path(outputs_dir) / "image" / f"{stem}_{uuid.uuid4().hex[:8]}.png"
+    try:
+        exe = mv_audio._ffmpeg()
+        mv_audio._run_ffmpeg([exe, "-y", "-v", "error", "-ss", f"{at:.3f}", "-i", str(path), "-frames:v", "1", "-f", "image2",
+                              str(mv_audio._part(dst))], dst, "コマの抜き出し")
+    except mv_audio.MvAudioError as e:
+        raise ValueError(e.message) from e
+    name = f"{Path(rec.get('filename') or 'clip').stem}_{at:.2f}s.png"
+    return ledger.add_output("image", dst, tab, None, name, {"source_id": rec["id"], "source_s": at, "frame": True, **extra})

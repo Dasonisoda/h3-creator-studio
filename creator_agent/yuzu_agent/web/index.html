@@ -26,7 +26,7 @@
     <footer>
       <div id="drop-zone"><button id="attach" type="button">＋ 画像・音楽を添付</button><span id="upload-status">ここにドロップ · 1ファイル100MBまで</span><input id="files" type="file" accept=".png,.jpg,.jpeg,.webp,.mp3,.wav,.flac,.ogg,.m4a" multiple hidden></div>
       <div id="attachments" aria-label="送信する添付素材"></div>
-      <form id="composer"><label class="sr-only" for="message">制作の相談や指示</label><textarea id="message" rows="2" placeholder="作りたいものを相談する、素材を探す、制作の続きを頼む…" maxlength="12000"></textarea><div class="composer-actions"><span>Enterで送信 · Shift＋Enterで改行</span><button type="button" id="stop" hidden>会話を中断</button><button id="send" class="primary" type="submit">送信 ↑</button></div></form>
+      <form id="composer"><label class="sr-only" for="message">制作の相談や指示</label><textarea id="message" rows="2" placeholder="作りたいものを相談する、素材を探す、制作の続きを頼む…" maxlength="12000"></textarea><div class="composer-actions"><span>Enterで送信 · Shift＋Enterで改行</span><button type="button" id="new-chat-send" title="書いた文を持ったまま新しい会話を開きます(送るのはあなた)">新しい会話で送る</button><button type="button" id="stop" hidden>会話を中断</button><button id="send" class="primary" type="submit">送信 ↑</button></div></form>
       <p class="footnote" id="vision-note">生成・変更・削除は承認後に実行します。画像認識の対応状況を確認しています。</p>
     </footer>
   </main>
